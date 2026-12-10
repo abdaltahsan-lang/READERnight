@@ -1,18 +1,17 @@
-// Port of the prototype's cpaint(): darkens speech bubbles and panel gaps.
+// Darkens panel gaps and outer margins while preserving white speech bubbles.
 // It runs on the client at render time, so the settings stay adjustable.
 
 export interface ComicSettings {
-  cb: boolean;
   cd: boolean;
   ct: number;
 }
 
 export function comicKey(settings: ComicSettings): string {
-  return [settings.cb, settings.cd, settings.ct].join();
+  return [settings.cd, settings.ct].join();
 }
 
 export function paintComic(canvas: HTMLCanvasElement, settings: ComicSettings): void {
-  if (!settings.cb && !settings.cd) return;
+  if (!settings.cd) return;
   const W = canvas.width;
   const H = canvas.height;
   const ctx = canvas.getContext("2d");
@@ -85,60 +84,10 @@ export function paintComic(canvas: HTMLCanvasElement, settings: ComicSettings): 
 
   const mask = new Uint8Array(N);
 
-  const bubble = (o: Comp, id: number): boolean => {
-    const bw = o.x1 - o.x0 + 1;
-    const bh = o.y1 - o.y0 + 1;
-    const out = new Uint8Array(bw * bh);
-    const queue = new Int32Array(bw * bh);
-    let sp = 0;
-    const put = (x: number, y: number) => {
-      const j = y * bw + x;
-      if (!out[j] && lab[(y + o.y0) * W + x + o.x0] !== id) {
-        out[j] = 1;
-        queue[sp++] = j;
-      }
-    };
-    for (let x = 0; x < bw; x++) {
-      put(x, 0);
-      put(x, bh - 1);
-    }
-    for (let y = 0; y < bh; y++) {
-      put(0, y);
-      put(bw - 1, y);
-    }
-    while (sp) {
-      const j = queue[--sp];
-      const x = j % bw;
-      const y = (j - x) / bw;
-      if (x > 0) put(x - 1, y);
-      if (x < bw - 1) put(x + 1, y);
-      if (y > 0) put(x, y - 1);
-      if (y < bh - 1) put(x, y + 1);
-    }
-    let holes = 0;
-    for (let j = 0; j < out.length; j++) {
-      if (!out[j]) {
-        const x = j % bw;
-        const y = (j - x) / bw;
-        if (lab[(y + o.y0) * W + x + o.x0] !== id) holes++;
-      }
-    }
-    if (holes < o.n * 0.01 || holes > o.n * 0.8) return false;
-    for (let j = 0; j < out.length; j++) {
-      if (!out[j]) {
-        const x = j % bw;
-        const y = (j - x) / bw;
-        mask[(y + o.y0) * W + x + o.x0] = 1;
-      }
-    }
-    return true;
-  };
-
   for (let k = 1; k < comps.length; k++) {
     const o = comps[k];
-    const large =
-      o.edge && (o.x1 - o.x0 > W * 0.85 || o.y1 - o.y0 > H * 0.85 || o.n > N * 0.12);
-    if (!large && settings.cb && o.n >= N * 0.002 && o.n <= N * 0.3 && bubble(o, k)) continue;
+    // Only darken page-edge regions (gaps and margins). Interior white
+    // regions such as speech bubbles are intentionally left untouched.
     if (o.edge && settings.cd && o.n > N * 0.004) o.g = 1;
   }
 
