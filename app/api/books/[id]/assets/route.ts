@@ -35,11 +35,11 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
     try {
       const sql = db();
-      const rows = (await sql\`
+      const rows = (await sql`
         INSERT INTO nx_assets (book_id, page_no, mime, object_key)
-        VALUES (\${book.id}, \${pageNo}, \${mime}, \${objectKey})
+        VALUES (${book.id}, ${pageNo}, ${mime}, ${objectKey})
         RETURNING id
-      \`) as Array<{ id: string }>;
+      `) as Array<{ id: string }>;
       const asset = rows[0];
       if (!asset) throw new Error("Could not save the comic image record.");
       return json({ id: asset.id }, { status: 201 });
