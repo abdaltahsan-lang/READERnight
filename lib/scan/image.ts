@@ -2,6 +2,11 @@
 
 let webpSupport: boolean | null = null;
 
+// Vercel Functions have a 4.5 MB request-body ceiling on this project tier.
+// Leave headroom for transport overhead; this is per-request safety, not a
+// per-user storage quota or a limit on the size of a library.
+export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
 export function supportsWebp(): boolean {
   if (webpSupport !== null) return webpSupport;
   try {
@@ -32,14 +37,44 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality: number):
   });
 }
 
-/** Encodes at the source canvas dimensions; there is no application image-size quota. */
+function resizeCanvas(source: HTMLCanvasElement, scale: number): HTMLCanvasElement {
+  const out = document.createElement("canvas");
+  out.width = Math.max(1, Math.floor(source.width * scale));
+  out.height = Math.max(1, Math.floor(source.height * scale));
+  const ctx = out.getContext("2d");
+  if (!ctx) throw new Error("Could not resize this page image.");
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, 0, 0, out.width, out.height);
+  return out;
+}
+
+/** Keep original dimensions and quality unless a single upload would exceed Vercel's payload cap. */
 export async function encodeCanvas(
   source: HTMLCanvasElement,
   quality = 0.92,
 ): Promise<EncodedImage> {
   const mime = supportsWebp() ? "image/webp" : "image/jpeg";
-  const blob = await canvasToBlob(source, mime, quality);
-  return { blob, mime, width: source.width, height: source.height };
+  let canvas = source;
+  let q = quality;
+  let blob = await canvasToBlob(canvas, mime, q);
+
+  // Preserve full resolution first; only lower quality when required.
+  while (blob.size > MAX_UPLOAD_BYTES && q > 0.64) {
+    q = Math.max(0.64, Math.round((q - 0.08) * 100) / 100);
+    blob = await canvasToBlob(canvas, mime, q);
+  }
+
+  // Only downscale exceptionally large pages, and always preserve aspect ratio.
+  while (blob.size > MAX_UPLOAD_BYTES && Math.max(canvas.width, canvas.height) > 256) {
+    canvas = resizeCanvas(canvas, 0.85);
+    blob = await canvasToBlob(canvas, mime, 0.64);
+  }
+
+  if (blob.size > MAX_UPLOAD_BYTES) {
+    throw new Error("This page image exceeds the hosting upload limit even after compression.");
+  }
+
+  return { blob, mime, width: canvas.width, height: canvas.height };
 }
 
 export function dataUrlToBlob(dataUrl: string): { blob: Blob; mime: string } | null {
