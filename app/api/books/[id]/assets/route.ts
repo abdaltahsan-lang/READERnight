@@ -1,8 +1,7 @@
 import { getCurrentUser } from "@/lib/auth";
-import { ownedBook, userStoredBytes } from "@/lib/books";
+import { ownedBook } from "@/lib/books";
 import { db } from "@/lib/db";
 import { fail, json, messageOf } from "@/lib/http";
-import { LIMITS } from "@/lib/limits";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,14 +26,6 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
     const body = new Uint8Array(await req.arrayBuffer());
     if (body.byteLength === 0) return fail("The image is empty.");
-    if (body.byteLength > LIMITS.maxAssetBytes) {
-      return fail("That image is too large. Compress it more.", 413);
-    }
-
-    const used = await userStoredBytes(user.id);
-    if (used + body.byteLength > LIMITS.maxUserStoredBytes) {
-      return fail("Your storage is full. Delete a book to free space.", 413);
-    }
 
     const sql = db();
     const rows = (await sql`
