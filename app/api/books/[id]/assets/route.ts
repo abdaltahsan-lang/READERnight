@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { getCurrentUser } from "@/lib/auth";
 import { ownedBook } from "@/lib/books";
 import { db } from "@/lib/db";
+import { deleteComicObject, putComicObject } from "@/lib/storage/comic";
 import { fail, json, messageOf } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -27,16 +29,28 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     const body = new Uint8Array(await req.arrayBuffer());
     if (body.byteLength === 0) return fail("The image is empty.");
 
-    const sql = db();
-    const rows = (await sql`
-      INSERT INTO nx_assets (book_id, page_no, mime, bytes)
-      VALUES (${book.id}, ${pageNo}, ${mime}, ${Buffer.from(body)})
-      RETURNING id
-    `) as Array<{ id: string }>;
-    const asset = rows[0];
-    if (!asset) return fail("Could not store the image.", 500);
+    const extension = mime === "image/webp" ? "webp" : "jpg";
+    const objectKey = "books/" + book.id + "/" + pageNo + "/" + randomUUID() + "." + extension;
+    await putComicObject(objectKey, mime, body);
 
-    return json({ id: asset.id }, { status: 201 });
+    try {
+      const sql = db();
+      const rows = (await sql\`
+        INSERT INTO nx_assets (book_id, page_no, mime, object_key)
+        VALUES (\${book.id}, \${pageNo}, \${mime}, \${objectKey})
+        RETURNING id
+      \`) as Array<{ id: string }>;
+      const asset = rows[0];
+      if (!asset) throw new Error("Could not save the comic image record.");
+      return json({ id: asset.id }, { status: 201 });
+    } catch (error) {
+      try {
+        await deleteComicObject(objectKey);
+      } catch {
+        // Keep the original database error; an orphan can be cleaned up separately.
+      }
+      throw error;
+    }
   } catch (error) {
     return fail(messageOf(error, "Could not store the image."), 500);
   }
