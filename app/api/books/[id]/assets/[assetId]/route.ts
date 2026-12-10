@@ -20,12 +20,12 @@ export async function GET(
     if (!book) return fail("Book not found.", 404);
 
     const sql = db();
-    const rows = (await sql\`
+    const rows = (await sql`
       SELECT mime, bytes, object_key
       FROM nx_assets
-      WHERE id = \${params.assetId} AND book_id = \${book.id}
+      WHERE id = ${params.assetId} AND book_id = ${book.id}
       LIMIT 1
-    \`) as Array<{ mime: string; bytes: Uint8Array | null; object_key: string | null }>;
+    `) as Array<{ mime: string; bytes: Uint8Array | null; object_key: string | null }>;
 
     const asset = rows[0];
     if (!asset) return fail("Image not found.", 404);
