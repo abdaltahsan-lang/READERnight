@@ -12,13 +12,11 @@ function size(bytes: number): string {
 export default function AccountClient({
   username,
   storageBytes,
-  limitBytes,
   books,
   comics,
 }: {
   username: string;
   storageBytes: number;
-  limitBytes: number;
   books: number;
   comics: number;
 }) {
@@ -64,8 +62,6 @@ export default function AccountClient({
     }
   }
 
-  const usedPct = Math.min(100, Math.round((storageBytes / limitBytes) * 100));
-
   return (
     <>
       <section className="card" style={{ cursor: "default" }}>
@@ -81,13 +77,10 @@ export default function AccountClient({
       <section className="card" style={{ cursor: "default" }}>
         <h3>Storage used</h3>
         <p className="small muted">
-          {size(storageBytes)} of {size(limitBytes)} for scanned images.
+          {size(storageBytes)} used by your scanned images. No fixed in-app storage quota.
         </p>
-        <div className="progress">
-          <i style={{ width: `${usedPct}%` }} />
-        </div>
         <p className="small muted" style={{ marginTop: 10, marginBottom: 0 }}>
-          PDF files are never stored. Only the scanned text and compressed page images count.
+          PDF files are never stored; only scanned text and page images are saved.
         </p>
       </section>
 
