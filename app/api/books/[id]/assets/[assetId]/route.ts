@@ -31,8 +31,28 @@ export async function GET(
     if (!asset) return fail("Image not found.", 404);
 
     if (asset.object_key) {
-      return Response.redirect(comicObjectUrl(asset.object_key), 302);
+      // Proxy the private object through this authenticated same-origin route.
+      // The reader uses canvas pixel processing, which cannot read a
+      // cross-origin image returned by a storage redirect.
+      const stored = await fetch(comicObjectUrl(asset.object_key), {
+        cache: "no-store",
+      });
+      if (!stored.ok || !stored.body) {
+        console.error("Comic object download failed with HTTP", stored.status);
+        return fail("The stored comic image could not be downloaded.", 502);
+      }
+
+      const headers = new Headers({
+        "Content-Type": asset.mime,
+        "Cache-Control": "private, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+      });
+      const length = stored.headers.get("content-length");
+      if (length) headers.set("Content-Length", length);
+
+      return new Response(stored.body, { headers });
     }
+
     if (!asset.bytes) return fail("Image data is missing.", 404);
 
     return new Response(asset.bytes as unknown as BodyInit, {
