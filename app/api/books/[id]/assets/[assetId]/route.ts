@@ -1,6 +1,7 @@
 import { getCurrentUser } from "@/lib/auth";
 import { isUuid, ownedBook } from "@/lib/books";
 import { db } from "@/lib/db";
+import { comicObjectUrl } from "@/lib/storage/comic";
 import { fail, messageOf } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -19,15 +20,20 @@ export async function GET(
     if (!book) return fail("Book not found.", 404);
 
     const sql = db();
-    const rows = (await sql`
-      SELECT mime, bytes
+    const rows = (await sql\`
+      SELECT mime, bytes, object_key
       FROM nx_assets
-      WHERE id = ${params.assetId} AND book_id = ${book.id}
+      WHERE id = \${params.assetId} AND book_id = \${book.id}
       LIMIT 1
-    `) as Array<{ mime: string; bytes: Uint8Array }>;
+    \`) as Array<{ mime: string; bytes: Uint8Array | null; object_key: string | null }>;
 
     const asset = rows[0];
     if (!asset) return fail("Image not found.", 404);
+
+    if (asset.object_key) {
+      return Response.redirect(comicObjectUrl(asset.object_key), 302);
+    }
+    if (!asset.bytes) return fail("Image data is missing.", 404);
 
     return new Response(asset.bytes as unknown as BodyInit, {
       headers: {
