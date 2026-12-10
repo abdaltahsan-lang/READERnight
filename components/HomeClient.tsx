@@ -1,0 +1,191 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import BottomNav from "@/components/BottomNav";
+import ScanSheet from "@/components/ScanSheet";
+import type { Book } from "@/lib/types";
+
+function when(iso: string | null): string {
+  if (!iso) return "";
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return "";
+  const minutes = Math.round((Date.now() - then) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days} d ago`;
+  return new Date(then).toLocaleDateString();
+}
+
+function percent(book: Book): number {
+  if (!book.position || !book.pageCount) return 0;
+  return Math.max(0, Math.min(100, Math.round((book.position.p / book.pageCount) * 100)));
+}
+
+export default function HomeClient({
+  initialBooks,
+  username,
+  openScan,
+  warning,
+}: {
+  initialBooks: Book[];
+  username: string;
+  openScan?: boolean;
+  warning?: string;
+}) {
+  const router = useRouter();
+  const [books, setBooks] = useState<Book[]>(initialBooks);
+  const [tab, setTab] = useState<"text" | "comic">("text");
+  const [scan, setScan] = useState(Boolean(openScan));
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await fetch("/api/books", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as { books?: Book[] };
+      if (Array.isArray(data.books)) setBooks(data.books);
+    } catch {
+      // Keep the current list.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (openScan) {
+      setScan(true);
+      router.replace("/home", { scroll: false });
+    }
+  }, [openScan, router]);
+
+  const texts = useMemo(() => books.filter((b) => b.kind === "text"), [books]);
+  const comics = useMemo(() => books.filter((b) => b.kind === "comic"), [books]);
+  const shown = tab === "text" ? texts : comics;
+
+  const continueBook = useMemo(() => {
+    const started = books.filter((b) => b.position && b.position.p > 1);
+    const pool = started.length ? started : books;
+    return pool[0] ?? null;
+  }, [books]);
+
+  return (
+    <>
+      <div className="appbar">
+        <span className="brand">
+          <span className="dot" aria-hidden="true" />
+          Nightiex
+        </span>
+        <span className="spacer" />
+        <Link className="btn" href="/account">
+          {username}
+        </Link>
+      </div>
+
+      <main className="wrap page">
+        <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+          <h1 style={{ margin: 0 }}>Library</h1>
+          <button className="btn primary" onClick={() => setScan(true)}>
+            Scan PDFs
+          </button>
+        </div>
+        <p className="small muted" style={{ marginTop: 0 }}>
+          {books.length
+            ? `${books.length} ${books.length === 1 ? "item" : "items"} saved. The PDFs themselves are not stored.`
+            : "Scan a PDF to start. Only the scanned text and page images are saved."}
+        </p>
+
+        {warning ? (
+          <p className="note error small" role="alert">
+            {warning}
+          </p>
+        ) : null}
+
+        {continueBook ? (
+          <Link
+            href={`/read/${continueBook.id}`}
+            className="card"
+            style={{ borderColor: "#33465a", background: "#141b22" }}
+          >
+            <div className="meta" style={{ marginBottom: 6 }}>
+              <span className="badge" style={{ color: "#8ecbff", borderColor: "#33465a" }}>
+                Continue reading
+              </span>
+            </div>
+            <h3>{continueBook.title}</h3>
+            <div className="meta">
+              <span>{continueBook.kind === "comic" ? "Comic" : "Book"}</span>
+              <span>·</span>
+              <span>
+                {continueBook.position ? `Page ${continueBook.position.p}` : "New"} of{" "}
+                {continueBook.pageCount}
+              </span>
+              {continueBook.lastOpenedAt ? <span>· {when(continueBook.lastOpenedAt)}</span> : null}
+            </div>
+            <div className="progress">
+              <i style={{ width: `${percent(continueBook)}%` }} />
+            </div>
+          </Link>
+        ) : null}
+
+        <div className="seg" role="tablist" aria-label="Library sections" style={{ margin: "16px 0 12px" }}>
+          <button
+            role="tab"
+            aria-selected={tab === "text"}
+            onClick={() => setTab("text")}
+          >
+            Books ({texts.length})
+          </button>
+          <button
+            role="tab"
+            aria-selected={tab === "comic"}
+            onClick={() => setTab("comic")}
+          >
+            Comics ({comics.length})
+          </button>
+        </div>
+
+        {shown.length ? (
+          shown.map((book) => (
+            <Link key={book.id} href={`/read/${book.id}`} className="card">
+              <h3>{book.title}</h3>
+              <div className="meta">
+                <span>{book.kind === "comic" ? "Comic" : "Book"}</span>
+                <span>·</span>
+                <span>{book.pageCount} pages</span>
+                {book.lastOpenedAt ? <span>· {when(book.lastOpenedAt)}</span> : <span>· new</span>}
+              </div>
+              <div className="progress">
+                <i style={{ width: `${percent(book)}%` }} />
+              </div>
+            </Link>
+          ))
+        ) : (
+          <div className="empty">
+            <b>{tab === "text" ? "No books yet" : "No comics yet"}</b>
+            <span className="small">
+              {tab === "text"
+                ? "Scan a PDF as Book (text) to see it here."
+                : "Scan a comic PDF or a set of images to see it here."}
+            </span>
+            <button className="btn" onClick={() => setScan(true)}>
+              Scan something
+            </button>
+          </div>
+        )}
+      </main>
+
+      <BottomNav active="home" />
+
+      {scan ? (
+        <ScanSheet
+          onClose={() => setScan(false)}
+          onSaved={() => {
+            void refresh();
+          }}
+        />
+      ) : null}
+    </>
+  );
+}

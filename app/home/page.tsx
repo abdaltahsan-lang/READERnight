@@ -1,25 +1,40 @@
-import Link from "next/link";
+import HomeClient from "@/components/HomeClient";
 import { requireUser } from "@/lib/auth";
+import { db } from "@/lib/db";
+import { toBook, type Book, type BookRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-export default async function HomePage() {
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: { scan?: string };
+}) {
   const user = await requireUser("/home");
 
+  let books: Book[] = [];
+  let warning: string | undefined;
+
+  try {
+    const sql = db();
+    const rows = (await sql`
+      SELECT id, title, kind, page_count, bookmarks, position,
+             last_opened_at, created_at, updated_at
+      FROM nx_books
+      WHERE user_id = ${user.id}
+      ORDER BY COALESCE(last_opened_at, updated_at) DESC
+    `) as BookRow[];
+    books = rows.map(toBook);
+  } catch {
+    warning = "The library could not load. Check the database connection and try again.";
+  }
+
   return (
-    <main className="wrap page">
-      <div className="appbar" style={{ margin: "0 -16px 16px", paddingInline: 16 }}>
-        <span className="brand">
-          <span className="dot" aria-hidden="true" />
-          Nightiex
-        </span>
-        <span className="spacer" />
-        <Link className="btn" href="/account" aria-label="Account">
-          {user.username}
-        </Link>
-      </div>
-      <h1>Your library</h1>
-      <p className="muted">The scanner and library arrive in the next phase.</p>
-    </main>
+    <HomeClient
+      initialBooks={books}
+      username={user.username}
+      openScan={searchParams.scan === "1"}
+      warning={warning}
+    />
   );
 }
