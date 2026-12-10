@@ -1,10 +1,9 @@
 "use client";
 
-import { LIMITS } from "@/lib/limits";
 import { isPdfFile, openPdf, type PdfDocument } from "./pdfjs";
 
-// Comic pages are rendered and compressed in the browser, like the prototype,
-// but wider (up to 1100px) and stored as WebP. Originals are never darkened.
+// Comic pages are rendered in the browser and stored as WebP or JPEG.
+// Imported images retain their original dimensions.
 
 export interface ComicSource {
   name: string;
@@ -38,10 +37,9 @@ export async function makeComicSource(files: File[]): Promise<ComicSource> {
     async render(pageNo) {
       const file = images[pageNo - 1];
       const bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, LIMITS.assetMaxWidth / bitmap.width);
       const canvas = document.createElement("canvas");
-      canvas.width = Math.round(bitmap.width * scale);
-      canvas.height = Math.round(bitmap.height * scale);
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("Could not draw that image.");
       ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
@@ -58,9 +56,7 @@ function pdfSource(name: string, pdf: PdfDocument): ComicSource {
     total,
     async render(pageNo) {
       const page = await pdf.getPage(pageNo);
-      const width = page.getViewport({ scale: 1 }).width;
-      const scale = Math.min(2.5, LIMITS.assetMaxWidth / width);
-      const viewport = page.getViewport({ scale });
+      const viewport = page.getViewport({ scale: 2.5 });
       const canvas = document.createElement("canvas");
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
