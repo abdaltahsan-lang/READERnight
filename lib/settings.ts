@@ -55,7 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dim: 0,
   wm: 0,
   cg: 16,
-  cb: true,
+  cb: false,
   cd: true,
   ct: 235,
 };
@@ -128,7 +128,7 @@ export function mergeSettings(raw: unknown): Settings {
     dim: number(source.dim, 0, 80, d.dim),
     wm: number(source.wm, 0, 80, d.wm),
     cg: number(source.cg, 0, 80, d.cg),
-    cb: bool(source.cb, d.cb),
+    cb: false, // Legacy setting retained for compatibility; speech bubbles stay white.
     cd: bool(source.cd, d.cd),
     ct: number(source.ct, 200, 250, d.ct),
   };
