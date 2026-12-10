@@ -4,7 +4,6 @@ import BottomNav from "@/components/BottomNav";
 import { requireUser } from "@/lib/auth";
 import { userStoredBytes } from "@/lib/books";
 import { db } from "@/lib/db";
-import { LIMITS } from "@/lib/limits";
 
 export const dynamic = "force-dynamic";
 
@@ -56,7 +55,6 @@ export default async function AccountPage() {
         <AccountClient
           username={user.username}
           storageBytes={storageBytes}
-          limitBytes={LIMITS.maxUserStoredBytes}
           books={books}
           comics={comics}
         />
