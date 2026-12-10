@@ -3,7 +3,7 @@
 import { LIMITS } from "@/lib/limits";
 import type { BookKind, ComicPageData, ImageRef, TextPageData } from "@/lib/types";
 import { makeComicSource } from "./comic";
-import { dataUrlToBlob, encodeCanvas, type EncodedImage } from "./image";
+import { dataUrlToBlob, encodeCanvas, MAX_UPLOAD_BYTES, type EncodedImage } from "./image";
 import { extractPdfText } from "./text";
 import { createBook, deleteBook, saveAsset, savePages } from "./upload";
 
@@ -38,7 +38,20 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 async function prepareFigure(dataUrl: string): Promise<EncodedImage | null> {
-  if (!dataUrlToBlob(dataUrl)) return null;
+  const decoded = dataUrlToBlob(dataUrl);
+  if (!decoded) return null;
+
+  if (
+    decoded.blob.size <= MAX_UPLOAD_BYTES &&
+    (decoded.mime === "image/webp" || decoded.mime === "image/jpeg")
+  ) {
+    return {
+      blob: decoded.blob,
+      mime: decoded.mime,
+      width: 0,
+      height: 0,
+    };
+  }
 
   const img = await loadImage(dataUrl);
   const canvas = document.createElement("canvas");
@@ -134,25 +147,35 @@ async function scanComic(files: File[], options: ScanOptions): Promise<ScanResul
     for (let page = 1; page <= source.total; page++) {
       if (options.signal?.aborted) throw new Error("Cancelled.");
 
-      const canvas = await source.render(page);
-      const image = await encodeCanvas(canvas);
-      const assetId = await saveAsset(bookId, page, image);
+      let canvas: HTMLCanvasElement | null = null;
+      try {
+        try {
+          canvas = await source.render(page);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : "Unknown render error.";
+          throw new Error(`Could not render PDF page ${page}: ${detail}`);
+        }
 
-      const data: ComicPageData & { assetId: string } = {
-        w: image.width,
-        h: image.height,
-        assetId,
-      };
-      batch.push({ pageNo: page, data });
-      // Small internal batches keep upload requests reliable; books are unbounded by this.
-      if (batch.length >= LIMITS.maxPagesPerBatch) {
-        await savePages(bookId, batch);
-        batch = [];
+        const image = await encodeCanvas(canvas);
+        const assetId = await saveAsset(bookId, page, image);
+        const data: ComicPageData & { assetId: string } = {
+          w: image.width,
+          h: image.height,
+          assetId,
+        };
+        batch.push({ pageNo: page, data });
+
+        if (batch.length >= LIMITS.maxPagesPerBatch) {
+          await savePages(bookId, batch);
+          batch = [];
+        }
+        options.onProgress?.(page, source.total);
+      } finally {
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
       }
-
-      canvas.width = 0;
-      canvas.height = 0;
-      options.onProgress?.(page, source.total);
     }
 
     if (batch.length) await savePages(bookId, batch);
@@ -160,5 +183,11 @@ async function scanComic(files: File[], options: ScanOptions): Promise<ScanResul
   } catch (error) {
     if (bookId) await deleteBook(bookId);
     throw error;
+  } finally {
+    try {
+      await source.close?.();
+    } catch {
+      // Worker teardown must not mask the scan result.
+    }
   }
 }
