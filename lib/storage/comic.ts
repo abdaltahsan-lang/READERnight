@@ -23,7 +23,11 @@ function hmac(key: Buffer, value: string): Buffer {
   return createHmac("sha256", key).update(value, "utf8").digest();
 }
 
-function presignedUrl(method: "GET" | "PUT" | "DELETE", objectKey: string, expires = 900): string {
+function presignedUrl(
+  method: "GET" | "PUT" | "DELETE",
+  objectKey: string,
+  expires = 900,
+): string {
   const cfg = config();
   const endpoint = new URL(cfg.endpoint);
   const now = new Date();
@@ -78,7 +82,10 @@ export async function putComicObject(
 ): Promise<void> {
   const response = await fetch(presignedUrl("PUT", key), {
     method: "PUT",
-    headers: { "Content-Type": mime },
+    headers: {
+      "Content-Type": mime,
+      "Cache-Control": "private, max-age=518400, immutable",
+    },
     body: body as unknown as BodyInit,
     cache: "no-store",
   });
@@ -87,8 +94,9 @@ export async function putComicObject(
   }
 }
 
+/** Browser image URLs stay valid for the private cache lifetime. */
 export function comicObjectUrl(key: string): string {
-  return presignedUrl("GET", key);
+  return presignedUrl("GET", key, 604800);
 }
 
 export async function deleteComicObject(key: string): Promise<void> {

@@ -816,6 +816,7 @@ export default function Reader({
                   width={row.data.w || 800}
                   height={row.data.h || 1200}
                   settings={settings}
+                  active={row.pageNo === position.p}
                 />
               </div>
             ) : null,
