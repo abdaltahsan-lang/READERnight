@@ -10,7 +10,7 @@ export interface ComicSource {
   total: number;
   /** 1-based page render. */
   render: (pageNo: number) => Promise<HTMLCanvasElement>;
-  close?: () => void;
+  close?: () => Promise<void> | void;
 }
 
 function baseName(name: string): string {
@@ -21,8 +21,8 @@ export async function makeComicSource(files: File[]): Promise<ComicSource> {
   if (!files.length) throw new Error("No files.");
 
   if (isPdfFile(files[0])) {
-    const { pdf } = await openPdf(files[0]);
-    return pdfSource(files[0].name, pdf);
+    const { pdf, close } = await openPdf(files[0]);
+    return pdfSource(files[0].name, pdf, close);
   }
 
   const images = files
@@ -37,35 +37,49 @@ export async function makeComicSource(files: File[]): Promise<ComicSource> {
     async render(pageNo) {
       const file = images[pageNo - 1];
       const bitmap = await createImageBitmap(file);
-      const canvas = document.createElement("canvas");
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("Could not draw that image.");
-      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      bitmap.close?.();
-      return canvas;
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Could not draw that image.");
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        return canvas;
+      } finally {
+        bitmap.close?.();
+      }
     },
   };
 }
 
-function pdfSource(name: string, pdf: PdfDocument): ComicSource {
+function pdfSource(
+  name: string,
+  pdf: PdfDocument,
+  close: () => Promise<void>,
+): ComicSource {
   const total = pdf.numPages;
   return {
     name: baseName(name),
     total,
+    close,
     async render(pageNo) {
       const page = await pdf.getPage(pageNo);
-      const viewport = page.getViewport({ scale: 2.5 });
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("Could not draw that page.");
-      ctx.fillStyle = "#fff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      await page.render({ canvasContext: ctx, viewport }).promise;
-      return canvas;
+      try {
+        const viewport = page.getViewport({ scale: 2.5 });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Could not draw that page.");
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        return canvas;
+      } finally {
+        // A 500-page PDF must not keep every rendered page's operator list,
+        // fonts and graphics resources alive until the whole book completes.
+        page.cleanup?.();
+      }
     },
   };
 }
