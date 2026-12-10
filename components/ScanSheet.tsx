@@ -36,8 +36,10 @@ export default function ScanSheet({
   const [includeImages, setIncludeImages] = useState(true);
   const [running, setRunning] = useState(false);
   const [notice, setNotice] = useState("");
+  const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const runningRef = useRef(false);
+  const dragDepth = useRef(0);
 
   function patch(id: string, change: Partial<QueueItem>) {
     setItems((list) => list.map((item) => (item.id === id ? { ...item, ...change } : item)));
@@ -163,13 +165,33 @@ export default function ScanSheet({
         />
 
         <button
-          className="dropzone"
+          className={`dropzone${dragging ? " dragging" : ""}`}
           type="button"
           onClick={() => fileInput.current?.click()}
+          onDragEnter={(e) => {
+            e.preventDefault();
+            dragDepth.current += 1;
+            setDragging(true);
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+          }}
+          onDragLeave={(e) => {
+            e.preventDefault();
+            dragDepth.current = Math.max(0, dragDepth.current - 1);
+            if (dragDepth.current === 0) setDragging(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            dragDepth.current = 0;
+            setDragging(false);
+            addFiles(e.dataTransfer.files);
+          }}
           disabled={running}
         >
-          <b>Choose PDFs</b>
-          <small>or comic images. You can pick more than one.</small>
+          <b>{dragging ? "Drop files to add them" : "Choose PDFs or drop them here"}</b>
+          <small>Drop multiple PDFs or comic images at once, or click to browse.</small>
         </button>
 
         {notice ? <p className="note" style={{ marginTop: 10 }}>{notice}</p> : null}
