@@ -61,7 +61,7 @@ export default function ScanSheet({
           id: `q${counter}`,
           files: [file],
           label: file.name.replace(/\.pdf$/i, ""),
-          kind: "text",
+          kind: "comic",
           status: "queued",
           page: 0,
           total: 0,
@@ -149,8 +149,8 @@ export default function ScanSheet({
         </div>
 
         <p className="small muted">
-          Pick one or more PDFs. Each PDF becomes its own book. Files stay on this device; only the
-          scanned text and page images are saved.
+          PDFs start in Comic mode, saving every page as an image. Switch a PDF to Book (text) to
+          extract reflowable text instead. Files stay on this device; only the scanned results are saved.
         </p>
 
         <input
@@ -242,15 +242,17 @@ export default function ScanSheet({
           </div>
         )}
 
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={includeImages}
-            onChange={(e) => setIncludeImages(e.target.checked)}
-            disabled={running}
-          />
-          Include images and tables (slower)
-        </label>
+        {items.some((item) => item.kind === "text") ? (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={includeImages}
+              onChange={(e) => setIncludeImages(e.target.checked)}
+              disabled={running}
+            />
+            Include embedded figures and tables in Book (text)
+          </label>
+        ) : null}
 
         <button
           className="btn primary block"
