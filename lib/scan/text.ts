@@ -33,6 +33,28 @@ interface WorkLine extends Omit<RawLine, "t" | "r"> {
 
 const fontCache: Record<string, number> = {};
 
+const OPERATOR_LIST_TIMEOUT_MS = 4000;
+const MAX_FIGURE_LOOKUPS = 24;
+const FIGURE_LOOKUP_BUDGET_MS = 4000;
+const FIGURE_LOOKUP_TIMEOUT_MS = 500;
+const MAX_FIGURES_PER_PAGE = 12;
+
+/** Optional PDF metadata must never hold the whole scan indefinitely. */
+function settleWithin<T>(promise: Promise<T>, timeoutMs: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const finish = (value: T | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    timer = setTimeout(() => finish(null), timeoutMs);
+    promise.then(finish, () => finish(null));
+  });
+}
+
 async function fontFlags(pg: PdfPage, fn: string): Promise<number> {
   for (let t = 0; t < 10 && !pg.commonObjs.has(fn); t++) {
     await new Promise((r) => setTimeout(r, 30));
@@ -109,16 +131,13 @@ async function pageFigures(
 ): Promise<ExtractedFigure[]> {
   const OPS = pdfjs.OPS;
   const out: ExtractedFigure[] = [];
-  let ops: { fnArray: number[]; argsArray: unknown[][] };
-  try {
-    ops = await pg.getOperatorList();
-  } catch {
-    return out;
-  }
+  const ops = await settleWithin(pg.getOperatorList(), OPERATOR_LIST_TIMEOUT_MS);
+  if (!ops) return out;
   const viewport = pg.getViewport({ scale: 1 });
   const stack: number[][] = [];
   let m = [1, 0, 0, 1, 0, 0];
-  let count = 0;
+  let lookups = 0;
+  const lookupDeadline = Date.now() + FIGURE_LOOKUP_BUDGET_MS;
 
   const mul = (a: number[], b: number[]) => [
     a[0] * b[0] + a[2] * b[1],
@@ -129,7 +148,14 @@ async function pageFigures(
     a[1] * b[4] + a[3] * b[5] + a[5],
   ];
 
-  for (let i = 0; i < ops.fnArray.length && count < 12; i++) {
+  for (
+    let i = 0;
+    i < ops.fnArray.length &&
+    out.length < MAX_FIGURES_PER_PAGE &&
+    lookups < MAX_FIGURE_LOOKUPS &&
+    Date.now() < lookupDeadline;
+    i++
+  ) {
     const fn = ops.fnArray[i];
     const args = ops.argsArray[i];
     if (fn === OPS.save) {
@@ -143,16 +169,20 @@ async function pageFigures(
       const h = Math.hypot(m[2], m[3]);
       if (w < 60 || h < 40 || w * h > viewport.width * viewport.height * 0.8) continue;
 
-      const img = await Promise.race([
-        new Promise<unknown>((resolve) => {
-          try {
-            pg.objs.get(args[0] as string, resolve);
-          } catch {
-            resolve(null);
-          }
-        }),
-        new Promise<unknown>((resolve) => setTimeout(() => resolve(null), 1500)),
-      ]);
+      const remaining = lookupDeadline - Date.now();
+      if (remaining <= 0) break;
+      lookups++;
+      const pendingImage = new Promise<unknown>((resolve) => {
+        try {
+          pg.objs.get(args[0] as string, resolve);
+        } catch {
+          resolve(null);
+        }
+      });
+      const img = await settleWithin(
+        pendingImage,
+        Math.min(FIGURE_LOOKUP_TIMEOUT_MS, remaining),
+      );
 
       const url = img ? toDataUrl(img) : null;
       if (!url) continue;
@@ -161,7 +191,6 @@ async function pageFigures(
       let index = -1;
       while (index + 1 < lines.length && lines[index + 1].y >= top - 2) index++;
       out.push({ a: index, w: Math.round(w), h: Math.round(h), dataUrl: url });
-      count++;
     }
   }
   void pageNo;
@@ -211,11 +240,9 @@ export async function extractPdfText(file: File, options: ExtractOptions): Promi
       (name) => name && !(name in cache),
     );
     if (fonts.length) {
-      try {
-        await pg.getOperatorList();
-      } catch {
-        // Font flags are optional.
-      }
+      // Operator lists are optional for text extraction. Skip slow metadata so
+      // a complex page cannot leave the scan sitting on that page indefinitely.
+      await settleWithin(pg.getOperatorList(), OPERATOR_LIST_TIMEOUT_MS);
       for (const name of fonts) await fontFlags(pg, name);
     }
 
