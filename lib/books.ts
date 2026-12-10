@@ -20,6 +20,17 @@ export async function ownedBook(userId: string, bookId: string): Promise<BookRow
   return rows[0] ?? null;
 }
 
+export async function userStoredBytes(userId: string): Promise<number> {
+  const sql = db();
+  const rows = (await sql`
+    SELECT COALESCE(SUM(length(a.bytes)), 0)::bigint AS used
+    FROM nx_assets a
+    JOIN nx_books b ON b.id = a.book_id
+    WHERE b.user_id = ${userId}
+  `) as Array<{ used: string | number }>;
+  return Number(rows[0]?.used ?? 0);
+}
+
 export function cleanTitle(value: unknown, fallback = "Untitled"): string {
   const text = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
   if (!text) return fallback;
