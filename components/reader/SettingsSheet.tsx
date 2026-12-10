@@ -231,21 +231,13 @@ export default function SettingsSheet({
             <label className="check">
               <input
                 type="checkbox"
-                checked={draft.cb}
-                onChange={(e) => update({ cb: e.target.checked })}
-              />
-              Dark speech bubbles
-            </label>
-            <label className="check">
-              <input
-                type="checkbox"
                 checked={draft.cd}
                 onChange={(e) => update({ cd: e.target.checked })}
               />
               Dark gaps and margins
             </label>
             <p className="note small">
-              If bubbles stay white, lower the white cut-off. If artwork turns dark, raise it.
+              The white cut-off controls which page-edge gaps and margins are darkened.
             </p>
           </>
         )}
