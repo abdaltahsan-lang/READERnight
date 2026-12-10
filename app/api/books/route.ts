@@ -2,7 +2,6 @@ import { getCurrentUser } from "@/lib/auth";
 import { cleanTitle } from "@/lib/books";
 import { db } from "@/lib/db";
 import { fail, json, messageOf } from "@/lib/http";
-import { LIMITS } from "@/lib/limits";
 import { toBook, type BookRow, type BookKind } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -44,9 +43,6 @@ export async function POST(req: Request) {
 
   if (!kind) return fail("Pick Book (text) or Comic.");
   if (!Number.isFinite(pageCount) || pageCount < 1) return fail("The file has no pages.");
-  if (pageCount > LIMITS.maxPagesPerBook) {
-    return fail(`This book is too long. The limit is ${LIMITS.maxPagesPerBook} pages.`);
-  }
 
   try {
     const sql = db();
