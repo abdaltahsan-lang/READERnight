@@ -38,16 +38,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 async function prepareFigure(dataUrl: string): Promise<EncodedImage | null> {
-  const decoded = dataUrlToBlob(dataUrl);
-  if (!decoded) return null;
-  if (decoded.blob.size <= LIMITS.maxAssetBytes) {
-    return {
-      blob: decoded.blob,
-      mime: decoded.mime === "image/webp" ? "image/webp" : "image/jpeg",
-      width: 0,
-      height: 0,
-    };
-  }
+  if (!dataUrlToBlob(dataUrl)) return null;
 
   const img = await loadImage(dataUrl);
   const canvas = document.createElement("canvas");
@@ -58,7 +49,7 @@ async function prepareFigure(dataUrl: string): Promise<EncodedImage | null> {
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0);
-  return encodeCanvas(canvas, 900, 0.75);
+  return encodeCanvas(canvas, 0.92);
 }
 
 /**
@@ -98,7 +89,7 @@ async function scanText(file: File, options: ScanOptions): Promise<ScanResult> {
           : { lines: page.lines };
 
         batch.push({ pageNo: page.pageNo, data });
-        if (batch.length >= LIMITS.maxPagesPerRequest) {
+        if (batch.length >= LIMITS.maxPagesPerBatch) {
           await savePages(bookId, batch);
           batch = [];
         }
@@ -153,9 +144,8 @@ async function scanComic(files: File[], options: ScanOptions): Promise<ScanResul
         assetId,
       };
       batch.push({ pageNo: page, data });
-      // The pages API accepts LIMITS.maxPagesPerRequest (currently 4),
-      // so keep comic metadata batches within the same server-side limit.
-      if (batch.length >= LIMITS.maxPagesPerRequest) {
+      // Small internal batches keep upload requests reliable; books are unbounded by this.
+      if (batch.length >= LIMITS.maxPagesPerBatch) {
         await savePages(bookId, batch);
         batch = [];
       }
