@@ -153,7 +153,9 @@ async function scanComic(files: File[], options: ScanOptions): Promise<ScanResul
         assetId,
       };
       batch.push({ pageNo: page, data });
-      if (batch.length >= 8) {
+      // The pages API accepts LIMITS.maxPagesPerRequest (currently 4),
+      // so keep comic metadata batches within the same server-side limit.
+      if (batch.length >= LIMITS.maxPagesPerRequest) {
         await savePages(bookId, batch);
         batch = [];
       }
