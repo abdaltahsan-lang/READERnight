@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import BottomNav from "@/components/BottomNav";
 import ScanSheet from "@/components/ScanSheet";
 import type { Book } from "@/lib/types";
+
+const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
 
 function when(iso: string | null): string {
   if (!iso) return "";
@@ -46,6 +49,9 @@ export default function HomeClient({
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [message, setMessage] = useState("");
+  const [viewFile, setViewFile] = useState<File | null>(null);
+  const [scanFile, setScanFile] = useState<File | null>(null);
+  const viewInput = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -156,6 +162,24 @@ export default function HomeClient({
             {warning}
           </p>
         ) : null}
+
+        <input
+          ref={viewInput}
+          type="file"
+          accept="application/pdf,.pdf"
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) setViewFile(file);
+            e.target.value = "";
+          }}
+        />
+        <button className="btn block ghost" onClick={() => viewInput.current?.click()}>
+          Open a PDF to read
+        </button>
+        <p className="small muted" style={{ marginTop: 6 }}>
+          Reads the PDF in your browser only. Nothing is saved.
+        </p>
 
         {continueBook ? (
           <Link
@@ -287,9 +311,26 @@ export default function HomeClient({
 
       {scan ? (
         <ScanSheet
-          onClose={() => setScan(false)}
+          key={scanFile?.name ?? "empty"}
+          initialFiles={scanFile ? [scanFile] : undefined}
+          onClose={() => {
+            setScan(false);
+            setScanFile(null);
+          }}
           onSaved={() => {
             void refresh();
+          }}
+        />
+      ) : null}
+
+      {viewFile ? (
+        <PdfViewer
+          file={viewFile}
+          onClose={() => setViewFile(null)}
+          onScan={(file) => {
+            setViewFile(null);
+            setScanFile(file);
+            setScan(true);
           }}
         />
       ) : null}

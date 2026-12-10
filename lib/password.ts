@@ -3,7 +3,7 @@
 //   $argon2...  -> @node-rs/argon2
 // New registrations use argon2id.
 
-import { compare as bcryptCompare } from "bcryptjs";
+import bcrypt from "bcryptjs";
 import { hash as argonHash, verify as argonVerify } from "@node-rs/argon2";
 
 export const BCRYPT_PREFIXES = ["$2a$", "$2b$", "$2y$"];
@@ -27,7 +27,7 @@ export async function verifyPassword(password: string, stored: string): Promise<
   const kind = hashPrefix(stored);
   try {
     if (kind === "bcrypt") {
-      return (await bcryptCompare(password, stored)) ? { ok: true } : { ok: false, reason: "mismatch" };
+      return (await bcrypt.compare(password, stored)) ? { ok: true } : { ok: false, reason: "mismatch" };
     }
     if (kind === "argon2") {
       return (await argonVerify(stored, password)) ? { ok: true } : { ok: false, reason: "mismatch" };

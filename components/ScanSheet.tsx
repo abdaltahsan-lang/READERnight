@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { runScan } from "@/lib/scan/run";
 import type { BookKind } from "@/lib/types";
 
@@ -26,9 +26,11 @@ function isPdf(file: File): boolean {
 export default function ScanSheet({
   onClose,
   onSaved,
+  initialFiles,
 }: {
   onClose: () => void;
   onSaved: () => void;
+  initialFiles?: File[];
 }) {
   const [items, setItems] = useState<QueueItem[]>([]);
   const [includeImages, setIncludeImages] = useState(true);
@@ -41,7 +43,13 @@ export default function ScanSheet({
     setItems((list) => list.map((item) => (item.id === id ? { ...item, ...change } : item)));
   }
 
-  function addFiles(files: FileList | null) {
+  useEffect(() => {
+    if (initialFiles?.length) addFiles(initialFiles);
+    // Only for the files handed in when the sheet opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFiles]);
+
+  function addFiles(files: FileList | File[] | null) {
     if (!files || !files.length) return;
     const next: QueueItem[] = [];
     const images: File[] = [];

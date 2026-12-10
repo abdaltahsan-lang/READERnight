@@ -458,10 +458,15 @@ textarea.input {
 }
 
 .demo .demo-text {
-  max-height: 260px;
-  overflow: auto;
   overflow-wrap: anywhere;
+  padding: 2px;
 }
+
+.demo .demo-text p {
+  margin: 0 0 var(--pg, 0.7em);
+}
+
+
 
 .demo p {
   margin: 0 0 var(--pg, 0.7em);

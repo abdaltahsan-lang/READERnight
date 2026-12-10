@@ -46,7 +46,9 @@ export default function DemoBox({
         }}
       >
         <p lang="en">{DEMO_ENGLISH}</p>
-        <p lang="bn">{DEMO_BANGLA}</p>
+        <p lang="bn" style={{ fontFamily: `${info.css}, 'Noto Sans Bengali', sans-serif` }}>
+          {DEMO_BANGLA}
+        </p>
       </div>
       <p className="small muted" style={{ margin: "8px 0 0" }}>
         Live preview. Changes apply to the book when you press Done.

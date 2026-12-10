@@ -85,6 +85,8 @@ export default function Reader({
   const [gotoValue, setGotoValue] = useState("");
 
   const blockEls = useRef(new Map<number, HTMLElement>());
+  const comicEls = useRef(new Map<number, HTMLElement>());
+  const comicDataRef = useRef<Array<{ pageNo: number; data: ComicPageData }>>([]);
   const measureRef = useRef<HTMLDivElement>(null);
   const requested = useRef(new Set<number>());
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -363,6 +365,15 @@ export default function Reader({
       setPct(max > 0 ? Math.min(100, Math.round((window.scrollY / max) * 100)) : 0);
 
       if (!isText) {
+        for (let i = 0; i < comicDataRef.current.length; i++) {
+          const row = comicDataRef.current[i];
+          const el = comicEls.current.get(row.pageNo);
+          if (!el) continue;
+          if (el.getBoundingClientRect().bottom > TOP) {
+            updatePosition({ p: row.pageNo, l: 0 });
+            break;
+          }
+        }
         if (loadedTo < lastPage && max - window.scrollY < 900) {
           void loadRange(loadedTo + 1, Math.min(lastPage, loadedTo + CHUNK));
         }
@@ -440,11 +451,21 @@ export default function Reader({
   }, [swipePages.length]);
 
   useEffect(() => {
-    if (mode !== "swipe" || isText) return;
-    if (comicIndex > loadedTo) {
+    if (mode !== "swipe") return;
+    if (isText) {
+      if (
+        loadedTo < lastPage &&
+        swipePages.length > 0 &&
+        swipeIndex >= swipePages.length - 2
+      ) {
+        void loadRange(loadedTo + 1, Math.min(lastPage, loadedTo + CHUNK));
+      }
+      return;
+    }
+    if (comicIndex + 1 > loadedTo) {
       void loadRange(comicIndex, Math.min(lastPage, comicIndex + CHUNK));
     }
-  }, [comicIndex, isText, lastPage, loadRange, loadedTo, mode]);
+  }, [comicIndex, isText, lastPage, loadRange, loadedTo, mode, swipeIndex, swipePages.length]);
 
   const goSwipe = useCallback(
     (delta: number) => {
@@ -659,6 +680,8 @@ export default function Reader({
     .filter((row) => !isTextData(row.data))
     .map((row) => ({ pageNo: row.pageNo, data: row.data as ComicPageData }));
 
+  comicDataRef.current = comicData;
+
   const currentComic = comicData.find((row) => row.pageNo === comicIndex);
 
   const currentPage = isText ? position.p : comicIndex;
@@ -674,16 +697,14 @@ export default function Reader({
           ‹
         </Link>
         <span className="title">{book.title}</span>
-        {isText ? (
-          <button
-            className="btn icon"
-            aria-label={bookmarkHere ? "Remove bookmark" : "Bookmark this spot"}
-            aria-pressed={Boolean(bookmarkHere)}
-            onClick={() => (bookmarkHere ? removeBookmark(bookmarkHere) : addBookmark())}
-          >
-            {bookmarkHere ? "★" : "☆"}
-          </button>
-        ) : null}
+        <button
+          className="btn icon"
+          aria-label={bookmarkHere ? "Remove bookmark" : "Bookmark this spot"}
+          aria-pressed={Boolean(bookmarkHere)}
+          onClick={() => (bookmarkHere ? removeBookmark(bookmarkHere) : addBookmark())}
+        >
+          {bookmarkHere ? "★" : "☆"}
+        </button>
         <button className="btn labelled" onClick={() => setSheet("settings")}>
           Aa
         </button>
@@ -783,13 +804,20 @@ export default function Reader({
         <div style={{ padding: "10px 0 40px" }}>
           {comicData.map((row) =>
             row.data.assetId ? (
-              <ComicPage
+              <div
                 key={row.pageNo}
-                src={assetUrl(row.data.assetId)}
-                width={row.data.w || 800}
-                height={row.data.h || 1200}
-                settings={settings}
-              />
+                ref={(el) => {
+                  if (el) comicEls.current.set(row.pageNo, el);
+                  else comicEls.current.delete(row.pageNo);
+                }}
+              >
+                <ComicPage
+                  src={assetUrl(row.data.assetId)}
+                  width={row.data.w || 800}
+                  height={row.data.h || 1200}
+                  settings={settings}
+                />
+              </div>
             ) : null,
           )}
           {loading ? <p className="muted" style={{ textAlign: "center" }}>Loading…</p> : null}
