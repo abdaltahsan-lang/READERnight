@@ -33,6 +33,8 @@ export interface TextPageData {
 export interface ComicPageData {
   w: number;
   h: number;
+  /** The stored image for this page. Metadata only; the bytes live in nx_assets. */
+  assetId?: string;
 }
 
 export type BookKind = "text" | "comic";

@@ -41,6 +41,11 @@ export default function HomeClient({
   const [books, setBooks] = useState<Book[]>(initialBooks);
   const [tab, setTab] = useState<"text" | "comic">("text");
   const [scan, setScan] = useState(Boolean(openScan));
+  const [manage, setManage] = useState<Book | null>(null);
+  const [rename, setRename] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [message, setMessage] = useState("");
 
   const refresh = useCallback(async () => {
     try {
@@ -59,6 +64,56 @@ export default function HomeClient({
       router.replace("/home", { scroll: false });
     }
   }, [openScan, router]);
+
+  function openManage(book: Book) {
+    setManage(book);
+    setRename(book.title);
+    setConfirmDelete(false);
+    setMessage("");
+  }
+
+  async function saveTitle() {
+    if (!manage || busy) return;
+    const title = rename.trim();
+    if (!title || title === manage.title) {
+      setManage(null);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/books/${manage.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      if (!res.ok) throw new Error("rename");
+      setBooks((list) => list.map((b) => (b.id === manage.id ? { ...b, title } : b)));
+      setManage(null);
+    } catch {
+      setMessage("Could not rename this book.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeBook() {
+    if (!manage || busy) return;
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/books/${manage.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("delete");
+      setBooks((list) => list.filter((b) => b.id !== manage.id));
+      setManage(null);
+    } catch {
+      setMessage("Could not delete this book.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const texts = useMemo(() => books.filter((b) => b.kind === "text"), [books]);
   const comics = useMemo(() => books.filter((b) => b.kind === "comic"), [books]);
@@ -148,18 +203,27 @@ export default function HomeClient({
 
         {shown.length ? (
           shown.map((book) => (
-            <Link key={book.id} href={`/read/${book.id}`} className="card">
-              <h3>{book.title}</h3>
-              <div className="meta">
-                <span>{book.kind === "comic" ? "Comic" : "Book"}</span>
-                <span>·</span>
-                <span>{book.pageCount} pages</span>
-                {book.lastOpenedAt ? <span>· {when(book.lastOpenedAt)}</span> : <span>· new</span>}
-              </div>
-              <div className="progress">
-                <i style={{ width: `${percent(book)}%` }} />
-              </div>
-            </Link>
+            <div className="bookrow" key={book.id}>
+              <Link href={`/read/${book.id}`} className="card" style={{ paddingRight: 56 }}>
+                <h3>{book.title}</h3>
+                <div className="meta">
+                  <span>{book.kind === "comic" ? "Comic" : "Book"}</span>
+                  <span>·</span>
+                  <span>{book.pageCount} pages</span>
+                  {book.lastOpenedAt ? <span>· {when(book.lastOpenedAt)}</span> : <span>· new</span>}
+                </div>
+                <div className="progress">
+                  <i style={{ width: `${percent(book)}%` }} />
+                </div>
+              </Link>
+              <button
+                className="btn icon bookmenu"
+                aria-label={`Rename or delete ${book.title}`}
+                onClick={() => openManage(book)}
+              >
+                ⋯
+              </button>
+            </div>
           ))
         ) : (
           <div className="empty">
@@ -177,6 +241,49 @@ export default function HomeClient({
       </main>
 
       <BottomNav active="home" />
+
+      {manage ? (
+        <div className="scrim" onClick={(e) => e.target === e.currentTarget && setManage(null)}>
+          <div className="sheet" role="dialog" aria-modal="true" aria-label="Book options">
+            <div className="sheet-head">
+              <span className="sheet-title">{manage.title}</span>
+              <button className="btn" onClick={() => setManage(null)}>
+                Close
+              </button>
+            </div>
+
+            <label className="field">
+              <span>Title</span>
+              <input
+                className="input"
+                value={rename}
+                onChange={(e) => setRename(e.target.value)}
+                maxLength={300}
+              />
+            </label>
+            <button className="btn primary block" onClick={saveTitle} disabled={busy}>
+              Save title
+            </button>
+
+            <button
+              className="btn danger block"
+              style={{ marginTop: 18 }}
+              onClick={removeBook}
+              disabled={busy}
+            >
+              {confirmDelete ? "Tap again to delete for good" : "Delete this book and its data"}
+            </button>
+            <p className="small muted">
+              This removes the scanned pages, images and bookmarks of this book only.
+            </p>
+            {message ? (
+              <p className="note error small" role="alert">
+                {message}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       {scan ? (
         <ScanSheet
