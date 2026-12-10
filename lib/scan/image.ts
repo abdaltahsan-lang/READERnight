@@ -58,31 +58,40 @@ export async function encodeCanvas(
   let q = quality;
   let blob = await canvasToBlob(base, mime, q);
 
+  // First reduce encoding quality while preserving the original page dimensions.
   while (blob.size > LIMITS.maxAssetBytes && q > 0.45) {
-    q = Math.round((q - 0.08) * 100) / 100;
+    q = Math.max(0.45, Math.round((q - 0.08) * 100) / 100);
     blob = await canvasToBlob(base, mime, q);
   }
 
-  // Still too big: shrink the pixels, not just the quality.
+  // If needed, resize BOTH dimensions proportionally. The previous width-only
+  // cutoff could return an oversized blob for narrow/tall comic pages.
   let width = base.width;
   let height = base.height;
-  while (blob.size > LIMITS.maxAssetBytes && width > 420) {
-    width = Math.round(width * 0.82);
-    height = Math.round((height * width) / base.width);
-    const small = document.createElement("canvas");
-    small.width = width;
-    small.height = height;
-    const ctx = small.getContext("2d");
+  let encodedCanvas = base;
+  while (blob.size > LIMITS.maxAssetBytes && Math.max(width, height) > 256) {
+    width = Math.max(1, Math.floor(width * 0.82));
+    height = Math.max(1, Math.floor(height * 0.82));
+    const smaller = document.createElement("canvas");
+    smaller.width = width;
+    smaller.height = height;
+    const ctx = smaller.getContext("2d");
     if (!ctx) break;
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(base, 0, 0, width, height);
-    blob = await canvasToBlob(small, mime, Math.max(0.5, q));
+    encodedCanvas = smaller;
+    blob = await canvasToBlob(encodedCanvas, mime, 0.45);
   }
 
-  return { blob, mime, width, height };
-}
+  if (blob.size > LIMITS.maxAssetBytes) {
+    throw new Error(
+      "This comic page is too detailed to compress safely. Try a lower-resolution copy of the PDF.",
+    );
+  }
 
+  return { blob, mime, width: encodedCanvas.width, height: encodedCanvas.height };
+}
 export function dataUrlToBlob(dataUrl: string): { blob: Blob; mime: string } | null {
   const comma = dataUrl.indexOf(",");
   if (comma < 0) return null;
