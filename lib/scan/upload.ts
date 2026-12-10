@@ -14,9 +14,16 @@ async function send(url: string, init: RequestInit, attempts = ATTEMPTS): Promis
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       const res = await fetch(url, init);
-      // Retry only server-side failures. 4xx means the request itself is wrong.
+      // Return 4xx immediately. Retry transient server failures, but return the
+      // final response so callers can display the API's actual error message.
       if (res.ok || (res.status >= 400 && res.status < 500)) return res;
       lastError = new Error("Server error " + res.status);
+      if (attempt === attempts) return res;
+      try {
+        await res.body?.cancel();
+      } catch {
+        // Ignore errors while discarding a retry response.
+      }
     } catch (error) {
       lastError = error;
     }
@@ -27,7 +34,7 @@ async function send(url: string, init: RequestInit, attempts = ATTEMPTS): Promis
 
 async function readError(res: Response, fallback: string): Promise<never> {
   const data = (await res.json().catch(() => ({}))) as { error?: string };
-  throw new Error(data.error || fallback);
+  throw new Error(data.error || `${fallback} (HTTP ${res.status}).`);
 }
 
 export async function createBook(
@@ -70,7 +77,7 @@ export async function saveAsset(
     headers: { "Content-Type": image.mime },
     body: image.blob,
   });
-  if (!res.ok) await readError(res, "Could not save an image.");
+  if (!res.ok) await readError(res, `Could not save the image on page ${pageNo}.`);
   const data = (await res.json()) as { id?: string };
   if (!data.id) throw new Error("The server did not return an image id.");
   return data.id;
