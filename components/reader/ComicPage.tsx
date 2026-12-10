@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { comicKey, paintComic, type ComicSettings } from "@/lib/reader/comic";
 
 /**
- * One comic page. Loads only near the viewport, paints the dark bubbles,
+ * One comic page. Loads only near the viewport and darkens page-edge gaps,
  * and releases the canvas when it scrolls far away (like the prototype).
  */
 export default function ComicPage({
