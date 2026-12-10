@@ -2,6 +2,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { cleanTitle, ownedBook } from "@/lib/books";
 import { db } from "@/lib/db";
 import { fail, json, messageOf } from "@/lib/http";
+import { deleteComicObject } from "@/lib/storage/comic";
 import { toBook, type BookRow } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -81,8 +82,19 @@ export async function DELETE(_req: Request, { params }: { params: { id: string }
     if (!existing) return fail("Book not found.", 404);
 
     const sql = db();
-    // Pages and assets go with it through ON DELETE CASCADE.
-    await sql`DELETE FROM nx_books WHERE id = ${existing.id} AND user_id = ${user.id}`;
+    const assets = (await sql\`
+      SELECT object_key
+      FROM nx_assets
+      WHERE book_id = \${existing.id} AND object_key IS NOT NULL
+    \`) as Array<{ object_key: string }>;
+
+    // Remove stored image objects before the database's ON DELETE CASCADE.
+    for (let offset = 0; offset < assets.length; offset += 8) {
+      await Promise.all(
+        assets.slice(offset, offset + 8).map((asset) => deleteComicObject(asset.object_key)),
+      );
+    }
+    await sql\`DELETE FROM nx_books WHERE id = \${existing.id} AND user_id = \${user.id}\`;
     return json({ ok: true });
   } catch (error) {
     return fail(messageOf(error, "Could not delete the book."), 500);
