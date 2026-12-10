@@ -56,8 +56,9 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
 
   const pages = Array.isArray(body.pages) ? body.pages : [];
   if (!pages.length) return fail("No pages to save.");
-  if (pages.length > LIMITS.maxPagesPerRequest) {
-    return fail(`Send at most ${LIMITS.maxPagesPerRequest} pages per request.`);
+  // This is only the size of one transfer batch, not a limit on a book.
+  if (pages.length > LIMITS.maxPagesPerBatch) {
+    return fail(`Send at most ${LIMITS.maxPagesPerBatch} pages per request.`);
   }
 
   try {
@@ -74,7 +75,6 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
         return fail("A page has no data.");
       }
       const encoded = JSON.stringify(page.data);
-      if (encoded.length > 700_000) return fail("A page is too large to store.");
       cleaned.push({ pageNo, data: encoded });
     }
 
