@@ -138,47 +138,66 @@ async function scanText(file: File, options: ScanOptions): Promise<ScanResult> {
 async function scanComic(files: File[], options: ScanOptions): Promise<ScanResult> {
   const source = await makeComicSource(files);
   let bookId = "";
-  let batch: Array<{ pageNo: number; data: unknown }> = [];
+  let completed = 0;
 
   try {
     bookId = await createBook(source.name, "comic", source.total);
     options.onBook?.(bookId);
 
-    for (let page = 1; page <= source.total; page++) {
-      if (options.signal?.aborted) throw new Error("Cancelled.");
+    // Render, encode, and upload a small group in parallel. Keeping this bounded
+    // avoids overwhelming the browser, Vercel, or the storage endpoint.
+    const concurrency = LIMITS.maxPagesPerBatch;
+    for (let firstPage = 1; firstPage <= source.total; firstPage += concurrency) {
+      const pageNumbers = Array.from(
+        { length: Math.min(concurrency, source.total - firstPage + 1) },
+        (_, index) => firstPage + index,
+      );
 
-      let canvas: HTMLCanvasElement | null = null;
-      try {
-        try {
-          canvas = await source.render(page);
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : "Unknown render error.";
-          throw new Error(`Could not render PDF page ${page}: ${detail}`);
-        }
+      const results = await Promise.allSettled(
+        pageNumbers.map(async (pageNo) => {
+          if (options.signal?.aborted) throw new Error("Cancelled.");
 
-        const image = await encodeCanvas(canvas);
-        const assetId = await saveAsset(bookId, page, image);
-        const data: ComicPageData & { assetId: string } = {
-          w: image.width,
-          h: image.height,
-          assetId,
-        };
-        batch.push({ pageNo: page, data });
+          let canvas: HTMLCanvasElement | null = null;
+          try {
+            try {
+              canvas = await source.render(pageNo);
+            } catch (error) {
+              const detail = error instanceof Error ? error.message : "Unknown render error.";
+              throw new Error("Could not render PDF page " + pageNo + ": " + detail);
+            }
 
-        if (batch.length >= LIMITS.maxPagesPerBatch) {
-          await savePages(bookId, batch);
-          batch = [];
-        }
-        options.onProgress?.(page, source.total);
-      } finally {
-        if (canvas) {
-          canvas.width = 0;
-          canvas.height = 0;
-        }
-      }
+            const image = await encodeCanvas(canvas);
+            const assetId = await saveAsset(bookId, pageNo, image);
+            const data: ComicPageData & { assetId: string } = {
+              w: image.width,
+              h: image.height,
+              assetId,
+            };
+            return { pageNo, data };
+          } finally {
+            if (canvas) {
+              canvas.width = 0;
+              canvas.height = 0;
+            }
+          }
+        }),
+      );
+
+      const failed = results.find(
+        (result): result is PromiseRejectedResult => result.status === "rejected",
+      );
+      if (failed) throw failed.reason;
+
+      const pageBatch = results.map((result) => {
+        if (result.status !== "fulfilled") throw new Error("A comic page upload failed.");
+        return result.value;
+      });
+
+      await savePages(bookId, pageBatch);
+      completed += pageBatch.length;
+      options.onProgress?.(completed, source.total);
     }
 
-    if (batch.length) await savePages(bookId, batch);
     return { bookId, title: source.name, pages: source.total };
   } catch (error) {
     if (bookId) await deleteBook(bookId);
