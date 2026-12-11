@@ -5,7 +5,7 @@ let webpSupport: boolean | null = null;
 // Vercel Functions have a 4.5 MB request-body ceiling on this project tier.
 // This is a transport safeguard, not a per-user storage quota.
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
-const MAX_COMIC_IMAGE_EDGE = 1800;
+const MAX_COMIC_IMAGE_EDGE = 1600;
 
 export function supportsWebp(): boolean {
   if (webpSupport !== null) return webpSupport;
@@ -50,13 +50,13 @@ function resizeCanvas(source: HTMLCanvasElement, scale: number): HTMLCanvasEleme
 }
 
 /**
- * Comic pages are capped at 1800px on their longest edge before upload.
+ * Comic pages are capped at 1600px on their longest edge before upload for HD-sized reading.
  * This is a proportional resize and WebP encode only; white page areas and
  * white speech bubbles are not masked, thresholded, or removed.
  */
 export async function encodeCanvas(
   source: HTMLCanvasElement,
-  quality = 0.86,
+  quality = 0.82,
 ): Promise<EncodedImage> {
   const longestEdge = Math.max(source.width, source.height);
   let canvas =
