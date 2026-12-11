@@ -74,20 +74,21 @@ function signedUrl(method, key, expires = 900) {
   const signature = createHmac("sha256", kSigning).update(stringToSign, "utf8").digest("hex");
   return endpointValue.replace(/\/$/, "") + canonicalUri + "?" + query + "&X-Amz-Signature=" + signature;
 }
-function byteaToBuffer(value) {
-  if (Buffer.isBuffer(value)) return value;
-  if (value instanceof Uint8Array) return Buffer.from(value);
-  if (typeof value === "string" && value.startsWith("\\x")) return Buffer.from(value.slice(2), "hex");
-  if (typeof value === "string") return Buffer.from(value, "base64");
-  throw new Error("Unsupported legacy image byte format.");
-}
 async function readOriginal(row) {
   if (row.object_key) {
     const response = await fetch(signedUrl("GET", row.object_key), { cache: "no-store" });
     if (!response.ok) throw new Error("Original storage download failed: HTTP " + response.status);
     return Buffer.from(await response.arrayBuffer());
   }
-  if (row.bytes) return byteaToBuffer(row.bytes);
+  const stored = await sql`
+    SELECT encode(bytes, 'base64') AS bytes_base64
+    FROM nx_assets
+    WHERE id = ${row.id} AND book_id = ${row.book_id}
+      AND bytes IS NOT NULL
+    LIMIT 1
+  `;
+  const encoded = stored[0]?.bytes_base64;
+  if (typeof encoded === "string" && encoded.length) return Buffer.from(encoded, "base64");
   throw new Error("Asset has no source image.");
 }
 async function saveOptimized(key, bytes) {
@@ -104,7 +105,7 @@ async function saveOptimized(key, bytes) {
 }
 
 const rows = await sql`
-  SELECT id, book_id, object_key, bytes, optimized_object_key
+  SELECT id, book_id, object_key, optimized_object_key
   FROM nx_assets
   WHERE object_key IS NOT NULL OR bytes IS NOT NULL
   ORDER BY book_id, id
