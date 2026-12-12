@@ -904,7 +904,8 @@ textarea.input {
 
 .comic-page {
   max-width: 780px;
-  margin: 0 auto var(--cg, 16px);
+  /* Remove only the reader-added gap between pages; preserve every artwork pixel. */
+  margin: 0 auto;
   background: var(--rbg);
 }
 
