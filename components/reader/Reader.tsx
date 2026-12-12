@@ -83,7 +83,9 @@ export default function Reader({
   >([]);
   const [allLoading, setAllLoading] = useState(false);
   const [gotoValue, setGotoValue] = useState("");
+  const [pendingGoto, setPendingGoto] = useState<Position | null>(null);
 
+  const gotoInputRef = useRef<HTMLInputElement>(null);
   const blockEls = useRef(new Map<number, HTMLElement>());
   const comicEls = useRef(new Map<number, HTMLElement>());
   const comicDataRef = useRef<Array<{ pageNo: number; data: ComicPageData }>>([]);
@@ -118,10 +120,10 @@ export default function Reader({
   }, []);
 
   const loadRange = useCallback(
-    async (from: number, to: number) => {
-      if (from > to) return;
+    async (from: number, to: number): Promise<PageRow[]> => {
+      if (from > to) return [];
       const key = from * 10000 + to;
-      if (requested.current.has(key)) return;
+      if (requested.current.has(key)) return [];
       requested.current.add(key);
       setLoading(true);
       try {
@@ -138,8 +140,10 @@ export default function Reader({
           setLoadedTo((prev) => Math.max(prev, to));
         }
         setError("");
+        return rows;
       } catch {
         setError("Some pages could not load. Check your connection and try again.");
+        return [];
       } finally {
         requested.current.delete(key);
         setLoading(false);
@@ -329,6 +333,22 @@ export default function Reader({
     },
     [blocks, jumpToBlock],
   );
+
+  // Wait until the requested page's chunk has rendered before scrolling.
+  // This keeps page jumps to unloaded chunks from falling back to page one.
+  useEffect(() => {
+    if (!pendingGoto || !isText || !blocks.length) return;
+    const hasTarget = blocks.some(
+      (block) =>
+        block.type === "text" &&
+        (block.spans[0].p > pendingGoto.p ||
+          (block.spans[0].p === pendingGoto.p && block.spans[0].l >= pendingGoto.l)),
+    );
+    if (!hasTarget) return;
+    jumpToPosition(pendingGoto);
+    updatePosition(pendingGoto);
+    setPendingGoto(null);
+  }, [blocks, isText, jumpToPosition, pendingGoto, updatePosition]);
 
   // Restore once, after the first chunk is built.
   useEffect(() => {
@@ -591,15 +611,46 @@ export default function Reader({
     return () => clearTimeout(timer);
   }, [blocks, searchQuery]);
 
-  const gotoPage = useCallback(() => {
-    const page = Math.min(lastPage, Math.max(1, Math.floor(Number(gotoValue) || 1)));
-    updatePosition({ p: page, l: 0 });
-    if (isText) jumpToPosition({ p: page, l: 0 });
-    else setComicIndex(page);
+  const gotoPage = useCallback(async () => {
+    const raw = gotoValue.trim();
+    const page = Number(raw);
+    if (!raw || !Number.isSafeInteger(page) || page < 1 || page > lastPage) {
+      note(raw ? `Enter a page from 1 to ${lastPage}.` : "Enter a page number first.");
+      gotoInputRef.current?.focus();
+      gotoInputRef.current?.select();
+      return;
+    }
+
+    const target = { p: page, l: 0 };
+    if (isText) setPendingGoto(target);
+
+    if (!pages.some((row) => row.pageNo === page)) {
+      const from = Math.max(1, page - 1);
+      const rows = await loadRange(from, Math.min(lastPage, from + CHUNK - 1));
+      const loaded = rows.some((row) => row.pageNo === page) ||
+        pages.some((row) => row.pageNo === page);
+      if (!loaded) {
+        setPendingGoto(null);
+        note(`Could not load page ${page}. Check your connection and try again.`);
+        return;
+      }
+    }
+
+    updatePosition(target);
+    if (!isText) setComicIndex(page);
     setSheet(null);
     setGotoValue("");
     note(`Page ${page}`);
-  }, [gotoValue, isText, jumpToPosition, lastPage, note, updatePosition]);
+  }, [gotoValue, isText, lastPage, loadRange, note, pages, updatePosition]);
+
+  useEffect(() => {
+    if (sheet !== "goto") return;
+    const frame = window.requestAnimationFrame(() => {
+      gotoInputRef.current?.focus();
+      gotoInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [sheet]);
 
   // ---------- render helpers ----------
 
@@ -1090,24 +1141,32 @@ export default function Reader({
       {sheet === "goto" ? (
         <SheetFrame title="Go to page" onClose={() => setSheet(null)}>
           <p className="small muted">This book has {lastPage} pages.</p>
-          <div className="row">
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void gotoPage();
+            }}
+          >
             <input
+              ref={gotoInputRef}
               className="input"
-              type="number"
+              type="text"
               inputMode="numeric"
-              min={1}
-              max={lastPage}
-              placeholder="Page number"
+              enterKeyHint="go"
+              pattern="[0-9]*"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={10}
+              aria-label="Page number"
+              placeholder="Enter page number"
               value={gotoValue}
-              onChange={(e) => setGotoValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") gotoPage();
-              }}
+              onChange={(e) => setGotoValue(e.target.value.replace(/[^0-9]/g, ""))}
             />
-            <button className="btn primary" onClick={gotoPage}>
+            <button className="btn primary" type="submit">
               Go
             </button>
-          </div>
+          </form>
         </SheetFrame>
       ) : null}
 
