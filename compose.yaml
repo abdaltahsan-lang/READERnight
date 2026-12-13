@@ -1,0 +1,76 @@
+x-common: &common
+  DATABASE_URL: postgres://nightiex:${DB_PASSWORD:?run scripts/local.py first}@db:5432/nightiex
+  WORKER_DATABASE_URL: postgres://nightiex:${DB_PASSWORD}@db:5432/nightiex
+  AWS_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: ${STORE_USER}
+  AWS_SECRET_ACCESS_KEY: ${STORE_PASSWORD}
+  S3_BUCKET: nightiex
+  S3_ENDPOINT: http://objects:9000
+  S3_PUBLIC_ENDPOINT: http://localhost:9000
+  S3_PATH_STYLE: "1"
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: nightiex
+      POSTGRES_USER: nightiex
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+      - ./db/001.sql:/docker-entrypoint-initdb.d/001.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nightiex"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  objects:
+    image: minio/minio
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: ${STORE_USER}
+      MINIO_ROOT_PASSWORD: ${STORE_PASSWORD}
+    ports:
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - objectsdata:/data
+
+  bucket:
+    image: minio/mc
+    depends_on:
+      - objects
+    environment:
+      U: ${STORE_USER}
+      P: ${STORE_PASSWORD}
+    entrypoint: ["/bin/sh", "-ec"]
+    command: >
+      until mc alias set local http://objects:9000 "$$U" "$$P"; do sleep 2; done;
+      mc mb --ignore-existing local/nightiex;
+      mc anonymous set none local/nightiex
+
+  web:
+    build: .
+    environment: *common
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      bucket:
+        condition: service_completed_successfully
+
+  worker:
+    build: ./worker
+    environment: *common
+    restart: unless-stopped
+    mem_limit: 2g
+    depends_on:
+      db:
+        condition: service_healthy
+      bucket:
+        condition: service_completed_successfully
+
+volumes:
+  dbdata:
+  objectsdata:

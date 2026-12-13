@@ -1,114 +1,167 @@
-# Nightiex
+# Nightiex Reader
 
-Nightiex is a mobile-first dark reader for PDFs. It turns a PDF into either clean,
-reflowed **text** or a **dark comic**, and keeps the result in a private library.
+Nightiex Reader is a private digital reading app for PDFs, scanned documents, image-based comics and CBZ archives.
 
-**A PDF is only an input.** The file is read in the browser. Only the scanned text
-and the compressed page images are saved. No PDF is uploaded, stored in the
-database, or attached to an account.
+## What is included
 
-## What it does
+- Next.js application.
+- Account registration, login, logout and passphrase change.
+- User-specific libraries, collections, bookmarks and reading progress.
+- PDF extraction with embedded text when available.
+- OCR fallback for scanned pages.
+- Comic page rendering without altering the original artwork.
+- Content-aware comic panel detection using OpenCV heuristics.
+- Comic OCR with extracted words associated with detected panels where possible.
+- Search across extracted document text and comic dialogue.
+- Exact reader-position persistence with conflict protection between open reader sessions.
+- Local Docker setup with Postgres, MinIO, web app and worker.
+- Vercel-ready web configuration.
+- Worker Dockerfile for a long-running OCR processor.
+- Neon/Postgres migration.
+- Unit and smoke tests.
 
-- **Scan to text.** PDF.js extracts line data in the browser. The reader rebuilds
-  paragraphs, headings, bold and italic runs, tables and figures at render time, so
-  the typography stays adjustable.
-- **Scan to comic.** PDF pages or a set of images become small WebP pages. Speech
-  bubbles and panel gaps are darkened on the device, so the settings stay adjustable.
-- **Multi-upload.** Select many PDFs at once. Each PDF becomes its own book, with its
-  own pages and bookmarks. A failed file does not stop the others.
-- **Reading.** Continuous scroll or page-by-page swipe. Text can be paginated into
-  screen-sized pages. Pages load in chunks.
-- **Persistence.** Books, reading position, bookmarks and settings live in Postgres.
-  A refresh or a new device keeps them.
-- **Read a PDF without saving.** "Open a PDF to read" shows the PDF in a canvas
-  viewer in the browser only. Nothing is stored.
-- **Settings.** Font, size, weight, line height, letter and word spacing, margins,
-  alignment, theme, indents, reflow, hyphen rejoin, page numbers and dimmer, with a
-  live demo box. Changes are a draft until **Done**; **Cancel** discards them.
+## Supported and unsupported files
 
-## Stack
+Supported:
 
-- Next.js (App Router) + TypeScript
-- Plain CSS
-- `@neondatabase/serverless` with plain SQL migrations (no ORM)
-- PDF.js 3.11.174, loaded with a dynamic import in the browser only
-- Google Fonts loaded on demand for the selected font only
+- PDF
+- CBZ
+- PNG
+- JPEG
+- WebP
 
-## Run locally
+Unsupported:
 
-```bash
-npm install
-cp .env.example .env.local   # fill in the two values
-npm run migrate              # additive SQL, safe to run again
-npm run dev
-```
+- EPUB
+- CBR
+- encrypted PDFs
+- encrypted comic archives
+- animated images
 
-Open http://localhost:3000.
+Unsupported formats are rejected instead of being shown as fake working features.
 
-`npm run build` must pass. It does not need a database, because every database read
-happens at request time.
+## Local run
+
+Requirements:
+
+- Docker with Compose
+- Python 3
+- Node 22 if you want to run tests outside Docker
+
+Create local credentials:
+
+    python3 scripts/local.py
+
+Start the full stack:
+
+    docker compose up --build
+
+Open:
+
+    http://localhost:3000
+
+The first worker image build installs OCR language packs and Python imaging dependencies.
+
+## Local tests
+
+Install JavaScript dependencies if running tests outside Docker:
+
+    npm install
+
+Run unit tests:
+
+    npm test
+
+Run Playwright smoke test:
+
+    npx playwright install
+    npm run test:e2e
+
+Create simple comic image fixtures:
+
+    npm run fixtures
+
+## Production preview deployment
+
+Recommended preview architecture:
+
+1. Create a dedicated Neon branch for preview.
+2. Create a private S3-compatible bucket for preview.
+3. Run the migration against the preview database:
+
+       DATABASE_URL="..." npm run migrate
+
+4. Deploy the Next.js app to Vercel.
+5. Deploy `worker/Dockerfile` as a persistent worker on Render, Fly, Railway, ECS or another worker host.
+6. Set the same database and storage variables on both Vercel and the worker.
 
 ## Environment variables
 
-Names only. Never commit real values.
+Web app:
 
-| Name             | What it is                                             |
-| ---------------- | ------------------------------------------------------ |
-| `DATABASE_URL`   | Neon branch or local Postgres URL used by the app       |
-| `SESSION_SECRET` | 16+ character secret used to sign the session cookie    |
+- `DATABASE_URL` - Neon/Postgres connection string.
+- `S3_BUCKET` - private bucket name.
+- `AWS_REGION` - region, often `us-east-1` for S3-compatible stores.
+- `AWS_ACCESS_KEY_ID` - storage access key.
+- `AWS_SECRET_ACCESS_KEY` - storage secret.
+- `S3_ENDPOINT` - optional private endpoint for MinIO/R2/etc.
+- `S3_PUBLIC_ENDPOINT` - optional browser-accessible endpoint for presigned POST/GET.
+- `S3_PATH_STYLE` - set `1` for MinIO or path-style providers.
+- `APP_ORIGIN` - canonical origin for same-origin JSON checks.
 
-`public/pdf.worker.min.js` is the PDF.js worker copied from the installed package.
-Keep it in the repo so the worker loads from the same origin.
+Worker:
 
-## Migrations
+- `WORKER_DATABASE_URL` - direct/unpooled Postgres connection string.
+- `S3_BUCKET`
+- `AWS_REGION`
+- `AWS_ACCESS_KEY_ID`
+- `AWS_SECRET_ACCESS_KEY`
+- `S3_ENDPOINT`
+- `S3_PATH_STYLE`
+- `OCR_DEFAULT` - optional default OCR language.
 
-Run in this order (the `npm run migrate` script sorts by file name):
+Do not expose database or storage secrets through `NEXT_PUBLIC_` variables.
 
-1. `001_nx_books.sql` — `nx_books`
-2. `002_nx_pages.sql` — `nx_pages`
-3. `003_nx_assets.sql` — `nx_assets`
-4. `004_nx_user_settings.sql` — `nx_user_settings`
-5. `005_nx_books_user_index.sql` — index on `(user_id, updated_at)`
-6. `006_nx_assets_book_index.sql` — index on `(book_id, page_no)`
-7. `007_nx_pages_comic_index.sql` — index on `(book_id, page_no)`
+## Storage model
 
-All migrations are additive: `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT
-EXISTS`. They never alter or delete `app_users`, `app_documents` or
-`app_upload_parts`, and no migration contains destructive SQL.
+Original uploaded PDFs are temporary. The worker stores:
 
-## Accounts
+- rendered page facsimiles,
+- extracted text blocks,
+- full comic page images,
+- derived panel crops,
+- OCR words,
+- metadata,
+- bookmarks,
+- reading progress.
 
-`app_users` already exists and is not modified. Login detects the stored hash by
-prefix:
+Deleting a book marks it for cleanup. The worker removes object-storage assets and database records.
 
-- `$2a$`, `$2b$`, `$2y$` → bcryptjs
-- `$argon2…` → `@node-rs/argon2`
+## Comic artwork policy
 
-An unknown prefix fails with a clear message and no hash is logged. New accounts use
-argon2id.
+The full-page comic image is preserved. The app does not recolour, tint, crop, stretch, remove speech bubbles, or alter original pages. Panel crops are derived assets for panel reading only. If panel detection is uncertain, full-page reading remains the fallback.
 
-Sessions are signed with `SESSION_SECRET` and stored in an httpOnly, SameSite=Lax
-cookie. `/home`, `/account` and `/read/*` require a session.
+## Known limits
 
-## Storage rules
+- Panel detection is heuristic and can miss borderless, overlapping or highly irregular layouts.
+- OCR quality depends on installed language data and source image quality.
+- Very large files should be split before importing.
+- CBR and EPUB are not implemented.
+- A worker is required for imports; the Vercel app alone cannot process large books reliably.
 
-- Text books: `nx_pages.data` holds the raw line data per page (the same shape the
-  prototype builds). Figures go to `nx_assets`; the page data only holds their ids.
-- Comics: `nx_pages.data` holds width, height and the asset id.
-  `nx_assets.bytes` holds the WebP page.
-- Limits are in `lib/limits.ts`: 1000 pages per book, 150 MB stored images per user,
-  900 KB per image, 4 pages per upload request, images resized to 1100 px wide at
-  WebP quality 0.8.
-- Request bodies stay well under the Vercel 4.5 MB limit: pages upload in batches of
-  up to 4, images upload one at a time.
+## Verification
 
-## Project layout
+This repository contains tests and local infrastructure, but deployment depends on your credentials. After deploying, verify:
 
-```
-app/            routes: /, /login, /home, /account, /read/[id], /api/*
-components/     UI, scanner sheet, reader, sheets, PDF viewer
-lib/            db, auth, session, passwords, limits, settings, reader, scan
-migrations/     additive SQL
-public/         PDF.js worker
-scripts/        migrate.mjs
-```
+- registration and login,
+- user data isolation,
+- importing a text PDF,
+- importing a scanned PDF,
+- importing a comic/CBZ,
+- page jump beyond the first loaded pages,
+- bookmark navigation,
+- reading progress after reload,
+- panel view and full-page view,
+- dark and light themes,
+- deletion cleanup,
+- mobile layout.
