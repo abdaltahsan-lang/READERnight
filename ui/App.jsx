@@ -51,12 +51,6 @@ export default function App() {
   async function boot() {
     try {
       const r = await api("session");
-      if (r.user) {
-        try {
-          const cleanup = await api("clearStalledImports");
-          if (cleanup.marked) setNotice(`Marked ${cleanup.marked} old, unprocessed import(s) as failed. Their stored originals are preserved; re-import the files to send them through the server OCR worker.`);
-        } catch {}
-      }
       setUser(r.user);
       apply(r.user?.prefs || { theme: cached("nr-theme") || "dark" });
     } catch (e) {
