@@ -7,7 +7,8 @@ export const LIMITS = {
   maxPagesPerBook: 1000,
   /** Shared storage ceiling for the whole Nightiex Neon project. */
   siteStorageLimitBytes: GIB,
-  /** Keep headroom below Neon’s hard limit for indexes, metadata and growth. */
+  /** Headroom below Neon’s hard limit for indexes, metadata and growth. */
+  storageReserveBytes: 64 * MIB,
   maxDatabaseBytes: GIB - 64 * MIB,
   /** Serializes uploads so concurrent users cannot pass the quota check together. */
   storageLockKey: 73120261214,
