@@ -107,9 +107,9 @@ function textFromPdfItems(items) {
 }
 
 function ocrPayload(data) {
-  const lines = (data?.lines || []).map(line => String(line.text || "").trim()).filter(Boolean).slice(0, 180);
-  const text = String(data?.text || lines.join("\n")).replace(/\0/g, "").slice(0, 30000);
-  const words = (data?.words || []).slice(0, 500).map(word => ({
+  const lines = (data?.lines || []).map(line => String(line.text || "").trim()).filter(Boolean).slice(0, 60);
+  const text = String(data?.text || lines.join("\n")).replace(/\0/g, "").slice(0, 18000);
+  const words = (data?.words || []).slice(0, 100).map(word => ({
     t: String(word.text || "").slice(0, 120),
     confidence: Number.isFinite(Number(word.confidence)) ? Number(word.confidence) : 0,
     box: [
@@ -203,11 +203,11 @@ async function scanPdf(file, options) {
       await page.render({ canvasContext: context, viewport }).promise;
 
       const extracted = textFromPdfItems((await page.getTextContent()).items);
-      const embeddedText = extracted.join("\n").slice(0, 30000);
+      const embeddedText = extracted.join("\n").slice(0, 18000);
       let pageText = {
         kind: embeddedText.trim() ? "embedded" : "ocr",
         body: embeddedText,
-        blocks: extracted.slice(0, 180).map(t => ({ t, role: "p" })),
+        blocks: extracted.slice(0, 60).map(t => ({ t: t.slice(0, 300), role: "p" })),
         words: [],
         warning: ""
       };
@@ -225,10 +225,10 @@ async function scanPdf(file, options) {
               : payload.text;
             pageText = {
               kind: embeddedText && options.treatment !== "comic" ? "embedded" : "ocr",
-              body: combined.slice(0, 30000),
+              body: combined.slice(0, 18000),
               blocks: (options.treatment === "comic" && embeddedText
                 ? [...pageText.blocks, ...payload.blocks]
-                : payload.blocks).slice(0, 180),
+                : payload.blocks).slice(0, 60).map(block => ({ ...block, t: String(block.t || "").slice(0, 300) })),
               words: payload.words,
               warning: ""
             };
@@ -371,7 +371,6 @@ export default function Import({ refresh, notify }) {
     setBusy(true);
     setLog([]);
     setProgress(null);
-    let anySaved = false;
     try {
       const pdfs = [];
       const comics = [];
@@ -425,7 +424,6 @@ export default function Import({ refresh, notify }) {
             }, "cbz");
             line(`${item.title}: saved ${result.saved}/${result.total} comic pages.`);
           }
-          anySaved = true;
         } catch (error) {
           line(`${fileName}: ${msg(error)}`);
         }
