@@ -1,5 +1,5 @@
 import { getCurrentUser } from "@/lib/auth";
-import { ownedBook, userStoredBytes } from "@/lib/books";
+import { ownedBook } from "@/lib/books";
 import { db } from "@/lib/db";
 import { fail, json, messageOf } from "@/lib/http";
 import { LIMITS } from "@/lib/limits";
@@ -8,6 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const ALLOWED = new Set(["image/webp", "image/jpeg"]);
+const STORAGE_FULL = "Nightiex has reached its shared Neon storage allowance. The site has a 1 GiB project limit; remove unused books or images to free space.";
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   const user = await getCurrentUser();
@@ -31,20 +32,26 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       return fail("That image is too large. Compress it more.", 413);
     }
 
-    const used = await userStoredBytes(user.id);
-    if (used + body.byteLength > LIMITS.maxUserStoredBytes) {
-      return fail("Your storage is full. Delete a book to free space.", 413);
-    }
-
+    // Include a conservative overhead allowance for TOAST and index growth.
+    const estimatedBytes = Math.ceil(body.byteLength * 1.25);
     const sql = db();
     const rows = (await sql`
+      WITH storage_lock AS MATERIALIZED (
+        SELECT pg_advisory_xact_lock(${LIMITS.storageLockKey}::bigint)
+      ),
+      current_usage AS MATERIALIZED (
+        SELECT pg_database_size(current_database())::bigint AS used
+        FROM storage_lock
+      )
       INSERT INTO nx_assets (book_id, page_no, mime, bytes)
-      VALUES (${book.id}, ${pageNo}, ${mime}, ${Buffer.from(body)})
+      SELECT ${book.id}, ${pageNo}, ${mime}, ${Buffer.from(body)}
+      FROM current_usage
+      WHERE current_usage.used + ${estimatedBytes} <= ${LIMITS.maxDatabaseBytes}
       RETURNING id
     `) as Array<{ id: string }>;
-    const asset = rows[0];
-    if (!asset) return fail("Could not store the image.", 500);
 
+    const asset = rows[0];
+    if (!asset) return fail(STORAGE_FULL, 413);
     return json({ id: asset.id }, { status: 201 });
   } catch (error) {
     return fail(messageOf(error, "Could not store the image."), 500);
