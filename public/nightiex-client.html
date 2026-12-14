@@ -555,9 +555,11 @@ async function api(path,opt={}){const method=String(opt.method||"GET").toUpperCa
  const attempts=retryable?3:1;let res,lastErr;
  for(let a=0;a<attempts;a++){
   try{res=await fetch(path,{cache:"no-store",...opt,headers:opt.body instanceof Blob?{"Content-Type":opt.body.type}:opt.body?{"Content-Type":"application/json",...(opt.headers||{})}:opt.headers});
-   if(res.ok||res.status<500)break;lastErr=new Error("Server error "+res.status);res=null}
-  catch(e){lastErr=e;res=null}
-  if(a<attempts-1)await U.sleep(400*Math.pow(2,a))}
+   if(res.ok||res.status<500)break;
+   lastErr=new Error("Server error "+res.status);
+   if(a<attempts-1){res=null;await U.sleep(400*Math.pow(2,a))}}
+  catch(e){lastErr=e;res=null;if(a<attempts-1)await U.sleep(400*Math.pow(2,a))}
+ }
  if(!res)throw lastErr||new Error("No connection.");
  if(res.status===401&&S.mode==="cloud"&&S.user){S.user=null;UI.toast("Session expired — sign in again.");App.go("#/login");throw new Error("Sign in first.")}
  let data={};try{data=await res.json()}catch(e){}
