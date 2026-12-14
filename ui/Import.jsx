@@ -155,7 +155,8 @@ function ocrPayload(data) {
 
 async function makeOcrWorker(language, onProgress) {
   const { createWorker } = await import("tesseract.js");
-  return createWorker(language, 1, {
+  const languages = String(language || "eng").split("+").filter(Boolean);
+  return createWorker(languages, 1, {
     logger: message => {
       if (message.status === "recognizing text") onProgress?.(message.progress || 0);
     }
