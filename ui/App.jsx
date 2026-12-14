@@ -29,7 +29,7 @@ export default function App() {
       if (r.user) {
         try {
           const cleanup = await api("clearStalledImports");
-          if (cleanup.removed) setNotice(`Removed ${cleanup.removed} old, unprocessed upload(s). Re-import them from the Import tab.`);
+          if (cleanup.marked) setNotice(`Marked ${cleanup.marked} old, unprocessed import(s) as failed. Their stored originals are preserved; re-import the files through browser processing.`);
         } catch {}
       }
       setUser(r.user);
