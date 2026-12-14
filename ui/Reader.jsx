@@ -270,9 +270,9 @@ export default function Reader({ id, target, user, prefs, notify, openSettings }
       });
       const result = await worker.recognize(canvas);
       const data = result.data || {};
-      const body = String(data.text || "").replace(/\0/g, "").slice(0, 18000);
-      const blocks = (data.lines || []).map(line => String(line.text || "").trim()).filter(Boolean).slice(0,60).map(t => ({t:t.slice(0,300),role:"p"}));
-      const words = (data.words || []).slice(0,100).map(word => ({
+      const body = String(data.text || "").replace(/\0/g, "").slice(0, 12000);
+      const blocks = (data.lines || []).map(line => String(line.text || "").trim()).filter(Boolean).slice(0,40).map(t => ({t:t.slice(0,250),role:"p"}));
+      const words = (data.words || []).slice(0,50).map(word => ({
         t:String(word.text || "").slice(0,120),
         confidence:Number.isFinite(Number(word.confidence)) ? Number(word.confidence) : 0,
         box:[Math.max(0,Math.round(word.bbox?.x0||0)),Math.max(0,Math.round(word.bbox?.y0||0)),Math.max(0,Math.round(word.bbox?.x1||0)),Math.max(0,Math.round(word.bbox?.y1||0))]
