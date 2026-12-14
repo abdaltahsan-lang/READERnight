@@ -6,6 +6,7 @@ import Modal from "./Modal";
 
 function status(book) {
   if (book.state !== "ready") return book.state;
+  if (book.message?.startsWith("Partial:")) return "Partial";
   if (book.finished) return "Completed";
   if (book.opened) return "Reading";
   return "Unread";
@@ -35,12 +36,6 @@ export default function Library({ notify, openSettings }) {
   }, [notify]);
 
   useEffect(() => { refresh(); }, [refresh]);
-  useEffect(() => {
-    if (!data?.books?.some(b => !["ready", "failed"].includes(b.state))) return;
-    const t = setInterval(refresh, 3000);
-    return () => clearInterval(t);
-  }, [data, refresh]);
-
   async function mutate(op, payload) {
     try { await api(op, payload); await refresh(); return true; } catch (e) { notify(msg(e)); return false; }
   }
@@ -79,10 +74,6 @@ export default function Library({ notify, openSettings }) {
         {tab === "Import" ? (
           <>
             <Import refresh={refresh} notify={notify} />
-            <h2>Processing queue</h2>
-            {(data?.books || []).slice(0, 12).map(b => (
-              <div className="row" key={b.id}><strong>{b.title}</strong><small>{b.message || `${b.state} · ${b.done}/${b.total || "?"}`}</small>{b.state === "ready" && <button onClick={() => open(b.id)}>Read</button>}</div>
-            ))}
           </>
         ) : tab === "Collections" ? (
           <>
@@ -116,7 +107,7 @@ export default function Library({ notify, openSettings }) {
               <button disabled={searching || !query.trim()}>{searching ? "Searching…" : "Search inside"}</button>
             </form>
             <div className="tools filters">
-              <label>Status<select value={filter} onChange={e => setFilter(e.target.value)}>{["All", "Reading", "Completed", "Unread"].map(x => <option key={x}>{x}</option>)}</select></label>
+              <label>Status<select value={filter} onChange={e => setFilter(e.target.value)}>{["All", "Reading", "Partial", "Completed", "Unread"].map(x => <option key={x}>{x}</option>)}</select></label>
               <label>Collection<select value={shelf} onChange={e => setShelf(e.target.value)}><option value="">All collections</option>{data?.shelves.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
               <label>Sort<select value={sort} onChange={e => setSort(e.target.value)}>{["Recent", "Title", "Progress"].map(x => <option key={x}>{x}</option>)}</select></label>
             </div>
