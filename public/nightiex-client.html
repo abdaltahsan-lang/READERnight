@@ -550,11 +550,14 @@ function scanKey(id){return`nx.scan.${ownerId()}.${id}`}
 function settingsLocalKey(){return`nx.settings.${ownerId()}`}
 function readScanSummary(id){try{return JSON.parse(localStorage.getItem(scanKey(id))||"null")}catch(e){return null}}
 function writeScanSummary(id,s){try{localStorage.setItem(scanKey(id),JSON.stringify(s))}catch(e){}}
-async function api(path,opt={}){const isGet=!opt.method||opt.method==="GET";let res,lastErr;
- for(let a=0;a<(isGet?2:1);a++){
+async function api(path,opt={}){const method=String(opt.method||"GET").toUpperCase();
+ const retryable=method==="GET"||method==="PUT"||(method==="POST"&&/\/assets\?page=/.test(path));
+ const attempts=retryable?3:1;let res,lastErr;
+ for(let a=0;a<attempts;a++){
   try{res=await fetch(path,{cache:"no-store",...opt,headers:opt.body instanceof Blob?{"Content-Type":opt.body.type}:opt.body?{"Content-Type":"application/json",...(opt.headers||{})}:opt.headers});
-   if(res.ok||res.status<500)break;lastErr=new Error("Server error "+res.status)}catch(e){lastErr=e;res=null}
-  if(a===0&&isGet)await U.sleep(450)}
+   if(res.ok||res.status<500)break;lastErr=new Error("Server error "+res.status);res=null}
+  catch(e){lastErr=e;res=null}
+  if(a<attempts-1)await U.sleep(400*Math.pow(2,a))}
  if(!res)throw lastErr||new Error("No connection.");
  if(res.status===401&&S.mode==="cloud"&&S.user){S.user=null;UI.toast("Session expired — sign in again.");App.go("#/login");throw new Error("Sign in first.")}
  let data={};try{data=await res.json()}catch(e){}
@@ -606,6 +609,11 @@ const Store={
  dropCovers(id){const u=S.coverCache.get(id);if(u&&u.startsWith("blob:"))URL.revokeObjectURL(u);S.coverCache.delete(id)},
  async getPages(id,from,to){if(S.mode==="cloud"){const d=await api(`/api/books/${id}/pages?from=${from}&to=${to}`);return d.pages||[]}
   return(await DB.rangePages(id,from,to)).map(r=>({pageNo:r.pageNo,data:r.data}))},
+ async getFailedPages(id,total){const rows=[];
+  if(S.mode==="cloud"){for(let from=1;from<=total;from+=LIMITS.pagesPerGet)
+   rows.push(...await this.getPages(id,from,Math.min(total,from+LIMITS.pagesPerGet-1)))}
+  else rows.push(...(await DB.rangePages(id,1,total)).map(r=>({pageNo:r.pageNo,data:r.data})));
+  return [...new Set(rows.filter(r=>r.data&&r.data.src==="failed").map(r=>r.pageNo))].sort((a,b)=>a-b)},
  async putPages(id,pages){if(!pages.length)return;
   if(S.mode==="cloud"){for(let i=0;i<pages.length;i+=LIMITS.pagesPerPut)
    await api(`/api/books/${id}/pages`,{method:"PUT",body:JSON.stringify({pages:pages.slice(i,i+LIMITS.pagesPerPut)})});return}
@@ -945,28 +953,32 @@ const Scan={
   return(await Img.encode(c,900,.75)).blob},
  /* native-only strategy: no OCR engine is ever loaded */
  async probe(pdf,cache){
-  const sample=Math.min(3,pdf.numPages);
-  let text="",bn=false;
-  for(let n=1;n<=sample;n++){   const r=await Extract.pageText(pdf,n,cache);
-   const t=r.lines.map(l=>l.t).join(" ");
-   if(U.BN.test(t)){bn=true;text=t;break}
+  const sample=Math.min(5,pdf.numPages);
+  let text="",bnCount=0;
+  for(let n=1;n<=sample;n++){const r=await Extract.pageText(pdf,n,cache);
+   const t=r.lines.map(l=>l.t).join(" "),stats=QC.stat(t);
+   if(stats.bn>=4){text=t;bnCount=stats.bn;break}
    if(!text&&t.trim())text=t}
+  if(bnCount>=4)return{mode:"bengali",reason:"Bengali Unicode text detected; preserve pages as text"};
   if(!text.trim())return{mode:"image",reason:"no text layer"};
-  const v=QC.verdict(text,bn);
+  const v=QC.verdict(text,false);
   if(!v.ok)return{mode:"image",reason:v.why.join("; ")};
   return{mode:"native",reason:""}},
  async buildTextPage(pdf,pdfjs,n,cache,book,opts,counts,expectBn,mode){
   const ex=await Extract.pageText(pdf,n,cache);
   const nativeText=ex.lines.map(l=>l.t).join(" ");
-  const v=QC.verdict(nativeText,expectBn&&U.BN.test(nativeText));
-  const useNative=(mode?mode==="native":true)&&v.ok;
+  const stats=QC.stat(nativeText),v=QC.verdict(nativeText,expectBn&&U.BN.test(nativeText));
+  const bengaliDocument=mode==="bengali";
+  const safeText=stats.chars>=12&&stats.repl===0&&stats.ctrl===0&&(!stats.chars||stats.pua/stats.chars<=.01);
+  const useNative=bengaliDocument?(safeText:(mode?mode==="native":true)&&v.ok);
+  if(bengaliDocument&&!useNative)throw new Error("No reliable Unicode text layer on this page. It was not converted to an image.");
   let data;
   if(useNative){
    const images=[];
-   if(opts.includeImages){const figs=await Extract.figures(pdfjs,ex.page,ex.lines);
+   if(opts.includeImages&&!bengaliDocument){const figs=await Extract.figures(pdfjs,ex.page,ex.lines);
     for(const f of figs){const blob=await this.prepareFigure(f.dataUrl);if(!blob)continue;
      const aid=await Store.putAsset(book.id,n,blob);images.push({assetId:aid,a:f.a,w:f.w,h:f.h})}}
-   data={lines:ex.lines,src:"native",qc:{ok:true,why:[],stat:QC.stat(nativeText)},
+   data={lines:ex.lines,src:"native",qc:{ok:v.ok,why:v.why,stat:stats},
     raw:ex.raw.slice(0,20000),recon:nativeText.slice(0,20000)};
    if(images.length)data.images=images;
    counts.native++;
@@ -980,7 +992,7 @@ const Scan={
     raw:ex.raw.slice(0,20000),recon:nativeText.slice(0,20000)};
    counts.image++;
    r.canvas.width=1;r.canvas.height=1}
-  if(opts.previews&&data.src!=="image"){try{
+  if(opts.previews&&data.src!=="image"&&!bengaliDocument){try{
    const r=await Extract.renderPage(pdf,n,480);const pv=await Img.encode(r.canvas,480,.6);
    const pid=await Store.putAsset(book.id,n,pv.blob);data.preview={assetId:pid,w:pv.width,h:pv.height};
    r.canvas.width=1;r.canvas.height=1}catch(e){}}
@@ -1100,16 +1112,18 @@ const Scan={
    if(batch.length)await Store.putPages(book.id,batch);
    return{counts,failed}}
   const{pdf,pdfjs}=await Extract.openFile(file);
-  const cache={};
-  for(let i=0;i<nums.length;i++){const n=nums[i];
-   opts.onProgress?.(n,book.pageCount,i+1,nums.length);
-   let data;
-   try{data=await this.buildTextPage(pdf,pdfjs,n,cache,book,opts,counts,true,null)}
-   catch(err){data={lines:[],src:"failed",error:String(err?.message||err)};counts.failed++;failed.push(n)}
-   batch.push({pageNo:n,data});
-   if(batch.length>=LIMITS.pagesPerPut){await Store.putPages(book.id,batch);batch=[]}}
-  if(batch.length)await Store.putPages(book.id,batch);
-  return{counts,failed}}};
+  const cache={},strategy=await this.probe(pdf,cache);
+  try{
+   for(let i=0;i<nums.length;i++){const n=nums[i];
+    opts.onProgress?.(n,book.pageCount,i+1,nums.length);
+    let data;
+    try{data=await this.buildTextPage(pdf,pdfjs,n,cache,book,opts,counts,true,strategy.mode)}
+    catch(err){data={lines:[],src:"failed",error:String(err?.message||err)};counts.failed++;failed.push(n)}
+    batch.push({pageNo:n,data});
+    if(batch.length>=LIMITS.pagesPerPut){await Store.putPages(book.id,batch);batch=[]}}
+   if(batch.length)await Store.putPages(book.id,batch);
+   return{counts,failed}
+  }finally{pdf.destroy?.().catch?.(()=>{})}}};
 const Samples={
  runs(text){const out=[];const re=/(\*\*[^*]+\*\*|\*[^*]+\*)/g;let last=0,m;
   while((m=re.exec(text))){if(m.index>last)out.push([text.slice(last,m.index),0]);
@@ -1597,7 +1611,7 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
    :{queued:"Queued",done:`Saved · ${it.total||it.page} pages`,failed:"Failed",cancelled:"Cancelled"}[it.status];
   const edit=["queued","failed","cancelled"].includes(it.status);
   const pdf=it.files.length===1&&ComicSrc.isPdf(it.files[0]);
-  const canRetry=it.status==="done"&&it.summary&&it.summary.failed>0&&it.bookId;
+  const canRetry=it.status==="done"&&it.bookId;
   const modes=pdf?[["auto","Auto"],["text","Text"],["pages","Pages"],["comic","Comic"]]:[["pages","Pages"],["comic","Comic"]];
   return`<div class="queue-item" data-q="${it.id}"><div class="qhead"><div class="qname">${U.esc(it.label)}
    <div class="meta" style="margin-top:4px"><span>${it.files.length>1?it.files.length+" images":/\.(cbz|zip)$/i.test(it.files[0].name)?"CBZ":"PDF"}</span>
@@ -1610,7 +1624,7 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
    ${it.error?`<p class="note error small" style="margin:8px 0 0">${U.esc(it.error)}</p>`:""}
    ${it.summary?sumHtml(it):""}
    <div class="row" style="margin-top:8px">
-    ${canRetry?`<button class="btn sm primary" data-retry="${it.id}" ${running?"disabled":""}>Retry ${it.summary.failed} failed page${it.summary.failed===1?"":"s"}</button>`:""}
+    ${canRetry?`<button class="btn sm primary" data-retry="${it.id}" ${running?"disabled":""}>${it.summary?.failed?(`Retry ${it.summary.failed} failed page${it.summary.failed===1?"":"s"}`):"Check & retry failed pages"}</button>`:""}
     ${it.status==="done"&&it.bookId?`<a class="btn sm" href="#/read/${it.bookId}">Open book</a>`:""}</div></div>`}
  function render(){
   queueEl.innerHTML=items.length?items.map(rowHtml).join(""):`<div class="empty"><b>Nothing queued yet</b><span class="small">Choose PDFs, CBZ archives or images.</span></div>`;
@@ -1635,23 +1649,27 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
   else render()}
  async function retryItem(id){
   const it=items.find(x=>x.id===id);
-  if(!it||!it.bookId||!it.summary?.failedPages?.length||running)return;
+  if(!it||!it.bookId||running)return;
   running=true;render();
-  const book=await Store.getBook(it.bookId);
-  const targets=it.summary.failedPages.slice();
-  patch(id,{status:"scanning",page:0,total:book.pageCount,done:0,work:targets.length,phase:`Retrying ${targets.length} page(s)…`});
   try{
-   const r=await Scan.retry(book,it.files[0],targets,{...opts,mode:it.summary.mode,
+   const book=await Store.getBook(it.bookId);
+   if(!book)throw new Error("Book not found.");
+   const storedFailed=await Store.getFailedPages(book.id,book.pageCount);
+   const targets=[...new Set([...(it.summary?.failedPages||[]),...storedFailed])].sort((a,b)=>a-b);
+   if(!targets.length){UI.toast("No failed pages found in this book.");return}
+   patch(id,{status:"scanning",page:0,total:book.pageCount,done:0,work:targets.length,phase:`Retrying ${targets.length} page(s)…`,error:undefined});
+   const retryMode=it.summary?.mode||(book.kind==="comic"?"comic":"text");
+   const r=await Scan.retry(book,it.files[0],targets,{...opts,mode:retryMode,
     onProgress:(p,t,d,w)=>patch(id,{page:p,total:t,done:d,work:w,phase:undefined}),
     onPhase:(p,ph)=>patch(id,{phase:`Page ${p} · ${ph}`})});
-   const s=it.summary;
+   const s={...(it.summary||{}),kind:it.summary?.kind||book.kind,mode:retryMode,total:book.pageCount,processed:book.pageCount};
    s.native=(s.native||0)+r.counts.native;s.image=(s.image||0)+r.counts.image;
    s.failed=r.failed.length;s.failedPages=r.failed;s.at=new Date().toISOString();
    writeScanSummary(book.id,s);
    patch(id,{status:"done",phase:undefined,summary:s});
-   UI.toast(r.failed.length?`${r.failed.length} page(s) still failed.`:"Failed pages recovered.")}
-  catch(e){patch(id,{status:"done",phase:undefined,error:e.message||"Retry failed."})}
-  running=false;if(token===S.token)render()}
+   UI.toast(r.failed.length?`${r.failed.length} page(s) still failed.`:"Failed pages recovered.");
+  }catch(e){patch(id,{status:"done",phase:undefined,error:e.message||"Retry failed."})}
+  finally{running=false;if(token===S.token)render()}}
  startBtn.onclick=async()=>{if(running)return;running=true;render();let saved=false;
   for(const it of items.filter(i=>["queued","failed","cancelled"].includes(i.status))){
    if(token!==S.token)break;
@@ -1662,17 +1680,17 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
     const isPdf=it.files.length===1&&ComicSrc.isPdf(it.files[0]);
     if(isPdf){preopened=await Extract.openFile(it.files[0]);
      patch(it.id,{total:preopened.pdf.numPages,work:preopened.pdf.numPages});
-     if(kind==="auto"){patch(it.id,{phase:"Checking the text layer…"});
-      const r=await Extract.pageText(preopened.pdf,1,{});
-      const t=r.lines.map(l=>l.t).join(" ");
-      const v=QC.verdict(t,U.BN.test(t));
-      kind=v.ok?"text":"pages";
-      patch(it.id,{decided:kind==="text"?"text layer verified → Text":"no usable text → Pages (no scan)"})}}
+     if(kind==="auto"||kind==="pages"){patch(it.id,{phase:"Checking the text layer…"});
+      const strategy=await Scan.probe(preopened.pdf,{});
+      if(strategy.mode==="bengali"){kind="text";
+       patch(it.id,{decided:"Bengali Unicode detected → preserve as text; no page images"})}
+      else if(kind==="auto"){kind=strategy.mode==="native"?"text":"pages";
+       patch(it.id,{decided:kind==="text"?"text layer verified → Text":"no usable text → Pages (no scan)"})}}}
     const onProgress=(p,t,d,w)=>patch(it.id,{page:p,total:t,done:d,work:w,phase:undefined});
     const onPhase=(p,ph)=>patch(it.id,{phase:p?`Page ${p} · ${ph}`:ph});
     let res;
     if(kind==="text")res=await Scan.text(it.files[0],preopened,{...opts,signal:it.abort,onProgress,onPhase,
-     onStrategy:s=>patch(it.id,{decided:s.mode==="native"?"native Unicode verified":`page images — ${s.reason}`})});
+     onStrategy:s=>patch(it.id,{decided:s.mode==="bengali"?"Bengali Unicode detected — preserving text":s.mode==="native"?"native Unicode verified":`page images — ${s.reason}`})});
     else if(kind==="pages")res=await Scan.pages(it.files,preopened,{...opts,signal:it.abort,onProgress,onPhase});
     else res=await Scan.comic(it.files,preopened,{...opts,signal:it.abort,onProgress,onPhase});
     if(kind!=="text")patch(it.id,{total:res.book.pageCount,work:res.book.pageCount});
