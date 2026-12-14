@@ -8,7 +8,7 @@ import { FONT_GROUPS, fontCss, ensureGoogleFont, THEME_OPTIONS, THEME_PALETTES }
 
 
 function SettingRange({ label, value, min, max, step = 1, unit = "", onChange }) {
-  const display = Number.isInteger(value) ? value : Number(value).toFixed(2).replace(/0+$/, "").replace(/\\.$/, "");
+  const display = String(Number(value));
   return (
     <label className="setting-range">
       <span>{label}<output>{display}{unit}</output></span>
