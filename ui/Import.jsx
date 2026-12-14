@@ -1,65 +1,442 @@
 "use client";
-import { useRef, useState } from "react";
+
+import { useEffect, useRef, useState } from "react";
 import { api, langs, msg } from "./client";
+
+const MAX_FILE_BYTES = 96 * 1024 * 1024;
+const MAX_PAGES = 1000;
+const MAX_ASSET_BYTES = 1024 * 1024;
+const PDFJS_VERSION = "3.11.174";
+
+function extension(file) {
+  return file.name.split(".").pop().toLowerCase();
+}
+
+function baseName(name) {
+  return name.replace(/\.[^.]+$/, "").trim() || "Untitled";
+}
+
+function naturalCompare(a, b) {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+}
+
+function canvasBlob(canvas, mime, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Could not encode this page.")), mime, quality);
+  });
+}
+
+async function encodePage(source) {
+  const scale = Math.min(1, 2200 / Math.max(source.width, source.height));
+  let width = Math.max(1, Math.round(source.width * scale));
+  let height = Math.max(1, Math.round(source.height * scale));
+  let canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  let ctx = canvas.getContext("2d", { alpha: false });
+  if (!ctx) throw new Error("Canvas is unavailable in this browser.");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, 0, 0, width, height);
+
+  const mime = (() => {
+    try { return canvas.toDataURL("image/webp").startsWith("data:image/webp") ? "image/webp" : "image/jpeg"; }
+    catch { return "image/jpeg"; }
+  })();
+
+  let blob = await canvasBlob(canvas, mime, 0.82);
+  for (const quality of [0.74, 0.66, 0.58]) {
+    if (blob.size <= MAX_ASSET_BYTES) break;
+    blob = await canvasBlob(canvas, mime, quality);
+  }
+
+  while (blob.size > MAX_ASSET_BYTES && width > 520) {
+    const nextWidth = Math.max(520, Math.round(width * 0.82));
+    const nextHeight = Math.max(520, Math.round(height * nextWidth / width));
+    const smaller = document.createElement("canvas");
+    smaller.width = nextWidth;
+    smaller.height = nextHeight;
+    const smallContext = smaller.getContext("2d", { alpha: false });
+    if (!smallContext) break;
+    smallContext.fillStyle = "#fff";
+    smallContext.fillRect(0, 0, nextWidth, nextHeight);
+    smallContext.imageSmoothingQuality = "high";
+    smallContext.drawImage(canvas, 0, 0, nextWidth, nextHeight);
+    canvas.width = 0;
+    canvas.height = 0;
+    canvas = smaller;
+    width = nextWidth;
+    height = nextHeight;
+    blob = await canvasBlob(canvas, mime, 0.65);
+  }
+
+  if (blob.size > MAX_ASSET_BYTES) throw new Error("This page is too detailed to compress below 1 MiB.");
+  const actualMime = blob.type || mime;
+  const suffix = actualMime === "image/webp" ? "webp" : actualMime === "image/png" ? "png" : "jpg";
+  return { blob, mime: actualMime, width, height, suffix };
+}
+
+async function assetName(blob, suffix) {
+  const hash = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  const hex = [...new Uint8Array(hash)].map(v => v.toString(16).padStart(2, "0")).join("");
+  return `${hex}.${suffix}`;
+}
+
+function textFromPdfItems(items) {
+  const rows = [];
+  for (const item of items || []) {
+    if (typeof item.str !== "string" || !item.str.trim()) continue;
+    const y = Number(item.transform?.[5] || 0);
+    const x = Number(item.transform?.[4] || 0);
+    let row = rows.find(r => Math.abs(r.y - y) <= 2.5);
+    if (!row) {
+      row = { y, parts: [] };
+      rows.push(row);
+    }
+    row.parts.push({ x, text: item.str });
+  }
+  return rows
+    .sort((a, b) => b.y - a.y)
+    .map(row => row.parts.sort((a, b) => a.x - b.x).map((part, i, all) => {
+      if (!i) return part.text;
+      const prev = all[i - 1];
+      return (part.x - (prev.x + prev.text.length * 4) > 2 ? " " : "") + part.text;
+    }).join("").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+function ocrPayload(data) {
+  const lines = (data?.lines || []).map(line => String(line.text || "").trim()).filter(Boolean).slice(0, 180);
+  const text = String(data?.text || lines.join("\n")).replace(/\0/g, "").slice(0, 30000);
+  const words = (data?.words || []).slice(0, 500).map(word => ({
+    t: String(word.text || "").slice(0, 120),
+    confidence: Number.isFinite(Number(word.confidence)) ? Number(word.confidence) : 0,
+    box: [
+      Math.max(0, Math.round(word.bbox?.x0 || 0)),
+      Math.max(0, Math.round(word.bbox?.y0 || 0)),
+      Math.max(0, Math.round(word.bbox?.x1 || 0)),
+      Math.max(0, Math.round(word.bbox?.y1 || 0))
+    ]
+  })).filter(word => word.t);
+  return { text, blocks: lines.map(t => ({ t, role: "p" })), words };
+}
+
+async function makeOcrWorker(language, onProgress) {
+  const { createWorker } = await import("tesseract.js");
+  return createWorker(language, 1, {
+    logger: message => {
+      if (message.status === "recognizing text") onProgress?.(message.progress || 0);
+    }
+  });
+}
+
+async function uploadPage(bookId, pageNo, canvas, pageText, notifyProgress) {
+  const encoded = await encodePage(canvas);
+  const name = await assetName(encoded.blob, encoded.suffix);
+  const ticket = await api("pageUpload", {
+    id: bookId,
+    n: pageNo,
+    name,
+    size: encoded.blob.size,
+    mime: encoded.mime
+  });
+  const form = new FormData();
+  for (const [key, value] of Object.entries(ticket.form.fields || {})) form.append(key, value);
+  form.append("file", encoded.blob, name);
+  const response = await fetch(ticket.form.url, { method: "POST", body: form });
+  if (!response.ok) throw new Error(`Storage upload failed for page ${pageNo} (${response.status}).`);
+
+  await api("savePage", {
+    id: bookId,
+    n: pageNo,
+    w: encoded.width,
+    h: encoded.height,
+    art: name,
+    bytes: encoded.blob.size,
+    kind: pageText.kind,
+    body: pageText.body,
+    blocks: pageText.blocks,
+    words: pageText.words || [],
+    panels: [],
+    warning: pageText.warning || ""
+  });
+  notifyProgress?.(pageNo);
+}
+
+async function scanPdf(file, options) {
+  if (file.size > MAX_FILE_BYTES) throw new Error("PDFs must be 96 MiB or smaller.");
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf");
+  pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.worker.min.js`;
+  const task = pdfjs.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false });
+  const pdf = await task.promise;
+  const total = pdf.numPages;
+  if (!total || total > MAX_PAGES) {
+    await pdf.destroy();
+    throw new Error(`Supported range: 1-${MAX_PAGES} pages.`);
+  }
+
+  const book = await api("beginImport", {
+    fmt: "pdf",
+    title: baseName(file.name),
+    treatment: options.treatment,
+    lang: options.lang,
+    total
+  });
+  options.onBook?.(book.id);
+  let ocrWorker = null;
+  let saved = 0;
+  try {
+    for (let n = 1; n <= total; n++) {
+      options.onProgress?.(n, total, "Rendering");
+      const page = await pdf.getPage(n);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const scale = Math.min(2.4, 2200 / Math.max(baseViewport.width, baseViewport.height));
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.ceil(viewport.width));
+      canvas.height = Math.max(1, Math.ceil(viewport.height));
+      const context = canvas.getContext("2d", { alpha: false });
+      if (!context) throw new Error("Canvas is unavailable in this browser.");
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: context, viewport }).promise;
+
+      const extracted = textFromPdfItems((await page.getTextContent()).items);
+      const embeddedText = extracted.join("\n").slice(0, 30000);
+      let pageText = {
+        kind: embeddedText.trim() ? "embedded" : "ocr",
+        body: embeddedText,
+        blocks: extracted.slice(0, 180).map(t => ({ t, role: "p" })),
+        words: [],
+        warning: ""
+      };
+      const needsOcr = options.treatment === "comic" || embeddedText.trim().length < 24;
+      if (needsOcr) {
+        try {
+          if (!ocrWorker) ocrWorker = await makeOcrWorker(options.lang, progress => {
+            options.onProgress?.(n, total, `OCR ${Math.round(progress * 100)}%`);
+          });
+          const recognized = await ocrWorker.recognize(canvas);
+          const payload = ocrPayload(recognized.data);
+          if (payload.text) {
+            const combined = options.treatment === "comic" && embeddedText
+              ? `${embeddedText}\n\n${payload.text}`
+              : payload.text;
+            pageText = {
+              kind: embeddedText && options.treatment !== "comic" ? "embedded" : "ocr",
+              body: combined.slice(0, 30000),
+              blocks: (options.treatment === "comic" && embeddedText
+                ? [...pageText.blocks, ...payload.blocks]
+                : payload.blocks).slice(0, 180),
+              words: payload.words,
+              warning: ""
+            };
+          } else if (!embeddedText) {
+            pageText.warning = "OCR did not find readable text. The original page image is still available.";
+          }
+        } catch (error) {
+          pageText.warning = `OCR could not finish on this page: ${msg(error).slice(0, 180)}`;
+        }
+      }
+
+      await uploadPage(book.id, n, canvas, pageText);
+      saved++;
+      canvas.width = 0;
+      canvas.height = 0;
+      page.cleanup?.();
+      options.onProgress?.(n, total, "Saved");
+      if (n % 3 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    await api("finishImport", { id: book.id });
+    return { id: book.id, total, saved };
+  } catch (error) {
+    try { await api("finishImport", { id: book.id, error: msg(error) }); } catch {}
+    throw error;
+  } finally {
+    if (ocrWorker) await ocrWorker.terminate().catch(() => {});
+    await pdf.destroy().catch(() => {});
+  }
+}
+
+async function canvasFromImage(blob) {
+  const bitmap = await createImageBitmap(blob);
+  const scale = Math.min(1, 2200 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext("2d", { alpha: false });
+  if (!context) throw new Error("Canvas is unavailable in this browser.");
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  return canvas;
+}
+
+async function scanImages(files, title, options, fmt = "cbz") {
+  if (!files.length || files.length > MAX_PAGES) throw new Error(`Choose between 1 and ${MAX_PAGES} pages.`);
+  const book = await api("beginImport", {
+    fmt,
+    title,
+    treatment: "comic",
+    lang: options.lang,
+    total: files.length
+  });
+  let ocrWorker = null;
+  let saved = 0;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const pageNo = i + 1;
+      options.onProgress?.(pageNo, files.length, "Rendering");
+      const canvas = await canvasFromImage(files[i]);
+      let pageText = { kind: "ocr", body: "", blocks: [], words: [], warning: "" };
+      try {
+        if (!ocrWorker) ocrWorker = await makeOcrWorker(options.lang, progress => {
+          options.onProgress?.(pageNo, files.length, `OCR ${Math.round(progress * 100)}%`);
+        });
+        const recognized = await ocrWorker.recognize(canvas);
+        const payload = ocrPayload(recognized.data);
+        pageText = {
+          kind: "ocr",
+          body: payload.text,
+          blocks: payload.blocks,
+          words: payload.words,
+          warning: payload.text ? "" : "OCR did not find readable text. The original page image is still available."
+        };
+      } catch (error) {
+        pageText.warning = `OCR could not finish on this page: ${msg(error).slice(0, 180)}`;
+      }
+      await uploadPage(book.id, pageNo, canvas, pageText);
+      saved++;
+      canvas.width = 0;
+      canvas.height = 0;
+      options.onProgress?.(pageNo, files.length, "Saved");
+      if (pageNo % 3 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    await api("finishImport", { id: book.id });
+    return { id: book.id, total: files.length, saved };
+  } catch (error) {
+    try { await api("finishImport", { id: book.id, error: msg(error) }); } catch {}
+    throw error;
+  } finally {
+    if (ocrWorker) await ocrWorker.terminate().catch(() => {});
+  }
+}
+
+async function getImageFilesFromCbz(file) {
+  if (file.size > MAX_FILE_BYTES) throw new Error("CBZ files must be 96 MiB or smaller.");
+  const JSZip = (await import("jszip")).default;
+  const archive = await JSZip.loadAsync(file, { checkCRC32: false });
+  const entries = Object.values(archive.files)
+    .filter(entry => !entry.dir && /\.(jpe?g|png|webp)$/i.test(entry.name) && !entry.name.split("/").some(part => part.startsWith(".") || part === "__MACOSX"))
+    .sort((a,b) => naturalCompare(a.name,b.name));
+  if (!entries.length) throw new Error("This CBZ contains no supported page images.");
+  if (entries.length > MAX_PAGES) throw new Error(`A comic can contain up to ${MAX_PAGES} pages.`);
+  const files = [];
+  for (const entry of entries) {
+    const blob = await entry.async("blob");
+    if (blob.size > 32 * 1024 * 1024) throw new Error(`Comic page is too large: ${entry.name}`);
+    files.push(blob);
+  }
+  return files;
+}
 
 export default function Import({ refresh, notify }) {
   const [treatment, setTreatment] = useState("auto");
   const [lang, setLang] = useState("eng");
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState([]);
+  const [progress, setProgress] = useState(null);
+  const [cleaned, setCleaned] = useState(false);
   const input = useRef(null);
+  const running = useRef(false);
 
   function line(value) {
-    setLog(old => [...old.slice(-18), value]);
+    setLog(old => [...old.slice(-14), value]);
   }
 
-  async function packImages(files) {
-    const images = files.filter(f => /\.(png|jpe?g|webp)$/i.test(f.name));
-    if (images.length <= 1) return files;
-    const total = images.reduce((n, f) => n + f.size, 0);
-    if (total > 96 * 1024 * 1024) {
-      line("Loose images exceed 96 MiB; import fewer at once.");
-      return files.filter(f => !images.includes(f));
-    }
-    const JSZip = (await import("jszip")).default;
-    const zip = new JSZip();
-    for (const [i, f] of images.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).entries()) {
-      zip.file(`${String(i + 1).padStart(5, "0")}.${f.name.split(".").pop()}`, f);
-    }
-    const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
-    const name = images[0].name.replace(/\.[^.]+$/, "") + ".cbz";
-    return [...files.filter(f => !images.includes(f)), new File([blob], name, { type: "application/zip" })];
-  }
+  useEffect(() => {
+    if (cleaned) return;
+    setCleaned(true);
+    api("clearStalledImports").then(result => {
+      if (result.removed) line(`Removed ${result.removed} old unprocessed queue item(s). You can re-import those files here.`);
+    }).catch(error => line(`Queue cleanup: ${msg(error)}`));
+  }, [cleaned]);
 
   async function run(list) {
-    let files = [...list];
-    if (!files.length || busy) return;
+    const selected = Array.from(list || []);
+    if (!selected.length || running.current) return;
+    running.current = true;
     setBusy(true);
     setLog([]);
+    setProgress(null);
+    let anySaved = false;
     try {
-      files = await packImages(files);
-      for (const file of files) {
-        try {
-          const fmt = file.name.split(".").pop().toLowerCase();
-          if (!["pdf", "cbz", "png", "jpg", "jpeg", "webp"].includes(fmt)) throw new Error("Unsupported format. Use PDF, CBZ, PNG, JPEG or WebP.");
-          line(`Uploading ${file.name}…`);
-          const job = await api("new", { fmt, treatment, lang, title: file.name.replace(/\.[^.]+$/, ""), size: file.size });
-          const form = new FormData();
-          Object.entries(job.form.fields).forEach(([k, v]) => form.append(k, v));
-          form.append("file", file);
-          const uploaded = await fetch(job.form.url, { method: "POST", body: form });
-          if (!uploaded.ok) throw new Error("Storage rejected the upload. Check bucket CORS and credentials.");
-          await api("uploaded", { id: job.id });
-          line(`${file.name}: queued for processing.`);
-          await refresh();
-        } catch (e) {
-          line(`${file.name}: ${msg(e)}`);
+      const pdfs = [];
+      const comics = [];
+      const looseImages = [];
+      for (const file of selected) {
+        if (file.size > MAX_FILE_BYTES) {
+          line(`${file.name}: file exceeds the 96 MiB limit.`);
+          continue;
         }
+        const ext = extension(file);
+        if (ext === "pdf" || file.type === "application/pdf") pdfs.push(file);
+        else if (ext === "cbz") comics.push(file);
+        else if (["png","jpg","jpeg","webp"].includes(ext) || file.type.startsWith("image/")) looseImages.push(file);
+        else line(`${file.name}: unsupported format. Use PDF, CBZ, PNG, JPEG or WebP.`);
       }
-    } catch (e) {
-      notify(msg(e));
+
+      const filesToProcess = [
+        ...pdfs.map(file => ({ kind: "pdf", file })),
+        ...comics.map(file => ({ kind: "cbz", file }))
+      ];
+      if (looseImages.length) {
+        looseImages.sort((a,b) => naturalCompare(a.name,b.name));
+        filesToProcess.push({ kind: "images", files: looseImages, title: looseImages.length === 1 ? baseName(looseImages[0].name) : `${baseName(looseImages[0].name)} + ${looseImages.length - 1} more` });
+      }
+
+      for (const item of filesToProcess) {
+        const fileName = item.file?.name || item.title;
+        const selectedLang = lang === "eng" && /bangla|বাংলা/i.test(fileName || "") ? "ben" : lang;
+        try {
+          if (item.kind === "pdf") {
+            line(`Reading ${fileName} locally — the original PDF is not uploaded.`);
+            const result = await scanPdf(item.file, {
+              treatment,
+              lang: selectedLang,
+              onProgress: (page,total,stage) => setProgress({ title:fileName, page, total, stage })
+            });
+            line(`${fileName}: saved ${result.saved}/${result.total} pages.`);
+          } else if (item.kind === "cbz") {
+            line(`Opening ${fileName} locally…`);
+            const pages = await getImageFilesFromCbz(item.file);
+            const result = await scanImages(pages, baseName(fileName), {
+              lang: selectedLang,
+              onProgress: (page,total,stage) => setProgress({ title:fileName, page, total, stage })
+            }, "cbz");
+            line(`${fileName}: saved ${result.saved}/${result.total} comic pages.`);
+          } else {
+            line(`Reading ${item.files.length} image(s) locally…`);
+            const result = await scanImages(item.files, item.title, {
+              lang: selectedLang,
+              onProgress: (page,total,stage) => setProgress({ title:item.title, page, total, stage })
+            }, "cbz");
+            line(`${item.title}: saved ${result.saved}/${result.total} comic pages.`);
+          }
+          anySaved = true;
+        } catch (error) {
+          line(`${fileName}: ${msg(error)}`);
+        }
+        await refresh();
+      }
+    } catch (error) {
+      notify(msg(error));
     } finally {
+      running.current = false;
       setBusy(false);
+      setProgress(null);
       await refresh();
     }
   }
@@ -68,15 +445,22 @@ export default function Import({ refresh, notify }) {
     <section className="panel">
       <p className="eyebrow">Import</p>
       <h2>Add books, documents and comics</h2>
-      <p>Supported: PDF, CBZ, PNG, JPEG and WebP. EPUB and CBR are rejected honestly instead of being pretended to work.</p>
+      <p>PDFs are processed on this device. Only compressed page images and extracted text are saved. Selectable PDF text is extracted directly; scanned pages and comic pages receive OCR.</p>
       <div className="tools">
         <label>Interpretation<select value={treatment} disabled={busy} onChange={e => setTreatment(e.target.value)}><option value="auto">Auto detect</option><option value="text">Document</option><option value="comic">Comic or manga</option></select></label>
         <label>OCR language<select value={lang} disabled={busy} onChange={e => setLang(e.target.value)}>{langs.map(([v, s]) => <option key={v} value={v}>{s}</option>)}</select></label>
       </div>
-      <button className="drop" disabled={busy} onClick={() => input.current.click()} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); run(e.dataTransfer.files); }}>
-        {busy ? "Working…" : "Choose files or drop them here"}
+      <button className="drop" disabled={busy} onClick={() => input.current?.click()} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); run(e.dataTransfer.files); }}>
+        {busy ? "Processing on this device…" : "Choose files or drop them here"}
       </button>
       <input hidden ref={input} multiple type="file" accept=".pdf,.cbz,.png,.jpg,.jpeg,.webp" onChange={e => { run(e.target.files); e.target.value = ""; }} />
+      {progress && (
+        <div className="log" aria-live="polite">
+          <b>{progress.title}</b>
+          <div>{progress.stage} · page {progress.page}/{progress.total}</div>
+          <progress max={progress.total} value={progress.page} />
+        </div>
+      )}
       {log.length > 0 && <ul className="log" aria-live="polite">{log.map((x, i) => <li key={i}>{x}</li>)}</ul>}
     </section>
   );
