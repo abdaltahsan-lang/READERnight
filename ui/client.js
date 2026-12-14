@@ -1,4 +1,4 @@
-export const defaults = { theme: "dark", font: "serif", size: 20, line: 1.65, width: 70, align: "left" };
+export const defaults = { theme: "dark", font: "serif", size: 20, line: 1.65, width: 70, align: "left", dimmer: 0, warm: 0 };
 export const langs = [["eng","English"],["ben","বাংলা"],["jpn","日本語"],["eng+ben","English + বাংলা"],["eng+jpn","English + 日本語"]];
 
 export async function api(op, data = {}, options = {}) {
