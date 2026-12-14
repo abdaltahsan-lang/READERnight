@@ -26,6 +26,12 @@ export default function App() {
   async function boot() {
     try {
       const r = await api("session");
+      if (r.user) {
+        try {
+          const cleanup = await api("clearStalledImports");
+          if (cleanup.removed) setNotice(`Removed ${cleanup.removed} old, unprocessed upload(s). Re-import them from the Import tab.`);
+        } catch {}
+      }
       setUser(r.user);
       apply(r.user?.prefs || { theme: cached("nr-theme") || "dark" });
     } catch (e) {
