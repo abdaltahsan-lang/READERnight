@@ -19,9 +19,11 @@
     "@aws-sdk/s3-request-presigner": "^3.800.0",
     "jszip": "^3.10.1",
     "next": "^15.3.3",
+    "pdfjs-dist": "3.11.174",
     "postgres": "^3.4.5",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "tesseract.js": "6.0.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.52.0"
