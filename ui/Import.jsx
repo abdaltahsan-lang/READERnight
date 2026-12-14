@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { api, langs, msg } from "./client";
 
 const MAX_FILE_BYTES = 96 * 1024 * 1024;
@@ -138,9 +138,9 @@ function textFromPdfItems(items) {
 }
 
 function ocrPayload(data) {
-  const lines = (data?.lines || []).map(line => String(line.text || "").trim()).filter(Boolean).slice(0, 60);
-  const text = String(data?.text || lines.join("\n")).replace(/\0/g, "").slice(0, 18000);
-  const words = (data?.words || []).slice(0, 100).map(word => ({
+  const lines = (data?.lines || []).map(line => String(line.text || "").trim()).filter(Boolean).slice(0, 40);
+  const text = String(data?.text || lines.join("\n")).replace(/\0/g, "").slice(0, 12000);
+  const words = (data?.words || []).slice(0, 50).map(word => ({
     t: String(word.text || "").slice(0, 120),
     confidence: Number.isFinite(Number(word.confidence)) ? Number(word.confidence) : 0,
     box: [
@@ -233,11 +233,11 @@ async function scanPdf(file, options) {
       await page.render({ canvasContext: context, viewport }).promise;
 
       const extracted = textFromPdfItems((await page.getTextContent()).items);
-      const embeddedText = extracted.join("\n").slice(0, 18000);
+      const embeddedText = extracted.join("\n").slice(0, 12000);
       let pageText = {
         kind: embeddedText.trim() ? "embedded" : "ocr",
         body: embeddedText,
-        blocks: extracted.slice(0, 60).map(t => ({ t: t.slice(0, 300), role: "p" })),
+        blocks: extracted.slice(0, 40).map(t => ({ t: t.slice(0, 250), role: "p" })),
         words: [],
         warning: ""
       };
@@ -255,10 +255,10 @@ async function scanPdf(file, options) {
               : payload.text;
             pageText = {
               kind: embeddedText && options.treatment !== "comic" ? "embedded" : "ocr",
-              body: combined.slice(0, 18000),
+              body: combined.slice(0, 12000),
               blocks: (options.treatment === "comic" && embeddedText
                 ? [...pageText.blocks, ...payload.blocks]
-                : payload.blocks).slice(0, 60).map(block => ({ ...block, t: String(block.t || "").slice(0, 300) })),
+                : payload.blocks).slice(0, 40).map(block => ({ ...block, t: String(block.t || "").slice(0, 250) })),
               words: payload.words,
               warning: ""
             };
@@ -378,21 +378,12 @@ export default function Import({ refresh, notify }) {
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState([]);
   const [progress, setProgress] = useState(null);
-  const [cleaned, setCleaned] = useState(false);
   const input = useRef(null);
   const running = useRef(false);
 
   function line(value) {
     setLog(old => [...old.slice(-14), value]);
   }
-
-  useEffect(() => {
-    if (cleaned) return;
-    setCleaned(true);
-    api("clearStalledImports").then(result => {
-      if (result.removed) line(`Removed ${result.removed} old unprocessed queue item(s). You can re-import those files here.`);
-    }).catch(error => line(`Queue cleanup: ${msg(error)}`));
-  }, [cleaned]);
 
   async function run(list) {
     const selected = Array.from(list || []);
