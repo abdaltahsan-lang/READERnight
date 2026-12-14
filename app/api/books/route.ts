@@ -60,6 +60,7 @@ export async function POST(req: Request) {
     if (!book) return fail("Could not create the book.", 500);
     return json({ book: toBook(book) }, { status: 201 });
   } catch (error) {
+    console.error("[Nightiex] books POST failed", error);
     return fail(messageOf(error, "Could not create the book."), 500);
   }
 }
