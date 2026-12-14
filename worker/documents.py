@@ -175,27 +175,4 @@ class Source:
 
   # Preserve detected tables as source-faithful image crops.
   # The full-page facsimile remains available when table detection is uncertain.
-  try:
-   tables = page.find_tables().tables
-  except Exception:
-   tables = []
-  for table in tables[:32]:
-   box = pixel_box(table.bbox)
-   x, y, X, Y = box
-   if X <= x or Y <= y or tuple(box) in seen:
-    continue
-   seen.add(tuple(box))
-   crop = image.crop((x, y, X, Y))
-   try:
-    figures.append({
-     'kind': 'table',
-     'box': box,
-     'w': crop.width,
-     'h': crop.height,
-     'raw': png(crop),
-     'ext': 'png'
-    })
-   finally:
-    crop.close()
-
-  return image, raw, 'png', blocks, figures
+  try
