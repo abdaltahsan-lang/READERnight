@@ -330,50 +330,31 @@ export default function Reader({ id, target, user, prefs, notify, openSettings }
 
   async function reanalyze() {
     if (!page || loading) return;
-    let worker;
-    let bitmap;
-    let canvas;
+    const pageNo = page.n;
+    const requestVersion = wanted.current;
     try {
-      notify("Loading page for browser OCR…");
-      const response = await fetch(art(id, page.art), { cache: "no-store" });
-      if (!response.ok) throw new Error("Could not load the page image for OCR.");
-      bitmap = await createImageBitmap(await response.blob());
-      canvas = document.createElement("canvas");
-      const scale = Math.min(1, 2200 / Math.max(bitmap.width, bitmap.height));
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext("2d", { alpha: false });
-      if (!context) throw new Error("Canvas is unavailable.");
-      context.fillStyle = "#fff";
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      setSync("Queueing server OCR…");
+      await api("reanalyze", { id, n: pageNo, lang });
+      setPage(currentPage => currentPage ? { ...currentPage, processing: true } : currentPage);
+      setSync("Claude OCR queued…");
+      notify("Page queued for Claude's OCR worker. The original artwork is preserved.");
 
-      const { createWorker } = await import("tesseract.js");
-      worker = await createWorker(String(lang || "eng").split("+").filter(Boolean), 1, {
-        logger: message => {
-          if (message.status === "recognizing text") setSync(`OCR ${Math.round((message.progress || 0) * 100)}%`);
+      // Refresh the visible page after the worker replaces its OCR text.
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        if (!live.current || wanted.current !== requestVersion) return;
+        const latest = await api("page", { id, n: pageNo });
+        if (!latest.processing) {
+          if (current.current.n === pageNo) setPage(latest);
+          setSync("");
+          notify("Claude OCR finished. The page text has been refreshed.");
+          return;
         }
-      });
-      const result = await worker.recognize(canvas);
-      const data = result.data || {};
-      const body = String(data.text || "").replace(/\0/g, "").slice(0, 12000);
-      const blocks = (data.lines || []).map(line => String(line.text || "").trim()).filter(Boolean).slice(0,40).map(t => ({t:t.slice(0,250),role:"p"}));
-      const words = (data.words || []).slice(0,50).map(word => ({
-        t:String(word.text || "").slice(0,120),
-        confidence:Number.isFinite(Number(word.confidence)) ? Number(word.confidence) : 0,
-        box:[Math.max(0,Math.round(word.bbox?.x0||0)),Math.max(0,Math.round(word.bbox?.y0||0)),Math.max(0,Math.round(word.bbox?.x1||0)),Math.max(0,Math.round(word.bbox?.y1||0))]
-      })).filter(word => word.t);
-      await api("updatePageText", { id, n: page.n, body, blocks, words });
-      setPage(await api("page", { id, n: page.n }));
+      }
+      setSync("Claude OCR is still processing. Reopen this page to refresh it.");
+    } catch (error) {
       setSync("");
-      notify(body ? "Page OCR updated." : "No readable text was found. The page image is unchanged.");
-    } catch (e) {
-      setSync("");
-      notify(msg(e));
-    } finally {
-      if (worker) await worker.terminate().catch(() => {});
-      bitmap?.close?.();
-      if (canvas) { canvas.width = 0; canvas.height = 0; }
+      notify(msg(error));
     }
   }
 
