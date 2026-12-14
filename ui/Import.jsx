@@ -58,6 +58,18 @@ function canvasBlob(canvas, mime, quality) {
   });
 }
 
+function withTimeout(promise, ms, message) {
+  let timer;
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    })
+  ]).finally(() => clearTimeout(timer));
+}
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
 async function encodePage(source) {
   const scale = Math.min(1, 2200 / Math.max(source.width, source.height));
   let width = Math.max(1, Math.round(source.width * scale));
@@ -227,10 +239,30 @@ async function makeOcrPool(language, count, onProgress) {
 }
 
 async function recognizeWithWorker(slot, canvas, pageNo) {
+  if (slot.disabled || !slot.worker) {
+    return { text: "", blocks: [], words: [], confidence: 0, skipped: true };
+  }
   slot.state.page = pageNo;
   try {
-    const result = await slot.worker.recognize(canvas);
+    const result = await withTimeout(
+      slot.worker.recognize(canvas),
+      90000,
+      "OCR timed out on page " + pageNo
+    );
     return ocrPayload(result.data);
+  } catch (error) {
+    slot.disabled = true;
+    const worker = slot.worker;
+    slot.worker = null;
+    if (worker) await worker.terminate().catch(() => {});
+    return {
+      text: "",
+      blocks: [],
+      words: [],
+      confidence: 0,
+      skipped: true,
+      warning: error instanceof Error ? error.message : "OCR could not finish."
+    };
   } finally {
     slot.state.page = null;
   }
@@ -253,12 +285,38 @@ async function uploadPage(bookId, pageNo, canvas, pageText, notifyProgress) {
     warning: pageText.warning || ""
   }));
   form.append("file", encoded.blob, name);
-  const response = await fetch("/api/page-upload", { method: "POST", body: form });
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error(error.error || ("Page " + pageNo + " upload failed (" + response.status + ")."));
+  let lastError = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45000);
+    try {
+      const response = await fetch("/api/page-upload", {
+        method: "POST",
+        body: form,
+        signal: controller.signal
+      });
+      if (response.ok) {
+        notifyProgress?.(pageNo);
+        return;
+      }
+      const error = await response.json().catch(() => ({}));
+      const message = error.error || ("Page " + pageNo + " upload failed (" + response.status + ").");
+      if (![408, 425, 429, 500, 502, 503, 504].includes(response.status) || attempt === 3) {
+        throw new Error(message);
+      }
+      lastError = new Error(message);
+    } catch (error) {
+      lastError = error;
+      if (attempt === 3) {
+        const detail = error?.name === "AbortError" ? "Upload timed out" : msg(error);
+        throw new Error("Page " + pageNo + " could not be uploaded after 3 attempts: " + detail);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    await wait(700 * attempt);
   }
-  notifyProgress?.(pageNo);
+  throw lastError || new Error("Page " + pageNo + " upload failed.");
 }
 async function scanPdf(file, options) {
   if (file.size > MAX_FILE_BYTES) throw new Error("PDFs must be 96 MiB or smaller.");
@@ -282,6 +340,7 @@ async function scanPdf(file, options) {
 
   const concurrency = importConcurrency();
   let ocrPool = null;
+  let ocrUnavailable = false;
   let saved = 0;
   try {
     async function renderPage(n) {
@@ -337,10 +396,17 @@ async function scanPdf(file, options) {
         throw renderFailure.reason;
       }
 
-      if (rendered.some(item => item.needsOcr) && !ocrPool) {
-        ocrPool = await makeOcrPool(options.lang, concurrency, (pageNo, progress) => {
+      if (rendered.some(item => item.needsOcr) && !ocrPool && !ocrUnavailable) {
+        options.onProgress?.(rendered[0].n, total, "Loading OCR language data");
+        const pendingPool = makeOcrPool(options.lang, concurrency, (pageNo, progress) => {
           options.onProgress?.(pageNo, total, "OCR " + Math.round(progress * 100) + "%");
         });
+        try {
+          ocrPool = await withTimeout(pendingPool, 90000, "OCR engine loading timed out.");
+        } catch {
+          ocrUnavailable = true;
+          pendingPool.then(pool => Promise.all(pool.map(slot => slot.worker.terminate().catch(() => {})))).catch(() => {});
+        }
       }
 
       let workerIndex = 0;
@@ -373,8 +439,10 @@ async function scanPdf(file, options) {
                 }
               }
             } else if (!item.embeddedText) {
-              pageText.warning = "OCR did not find readable text. The original page image is still available.";
+              pageText.warning = payload.warning || "OCR did not find readable text. The original page image is still available.";
             }
+          } else if (item.needsOcr && !item.embeddedText) {
+            pageText.warning = "OCR could not be initialized. The original page image is still available.";
           }
           options.onProgress?.(item.n, total, "Uploading");
           await uploadPage(book.id, item.n, item.canvas, pageText);
@@ -428,10 +496,18 @@ async function scanImages(files, title, options, fmt = "cbz") {
   const concurrency = importConcurrency();
   let saved = 0;
   let ocrPool = null;
+  let ocrUnavailable = false;
   try {
-    ocrPool = await makeOcrPool(options.lang, concurrency, (pageNo, progress) => {
+    options.onProgress?.(1, files.length, "Loading OCR language data");
+    const pendingPool = makeOcrPool(options.lang, concurrency, (pageNo, progress) => {
       options.onProgress?.(pageNo, files.length, "OCR " + Math.round(progress * 100) + "%");
     });
+    try {
+      ocrPool = await withTimeout(pendingPool, 90000, "OCR engine loading timed out.");
+    } catch {
+      ocrUnavailable = true;
+      pendingPool.then(pool => Promise.all(pool.map(slot => slot.worker.terminate().catch(() => {})))).catch(() => {});
+    }
 
     for (let first = 0; first < files.length; first += concurrency) {
       const batch = files.slice(first, first + concurrency);
@@ -446,14 +522,16 @@ async function scanImages(files, title, options, fmt = "cbz") {
       const results = await Promise.allSettled(canvases.map(async (canvas, index) => {
         const pageNo = first + index + 1;
         try {
-          options.onProgress?.(pageNo, files.length, "OCR");
-          const payload = await recognizeWithWorker(ocrPool[index % ocrPool.length], canvas, pageNo);
+          options.onProgress?.(pageNo, files.length, ocrUnavailable ? "OCR unavailable · saving page image" : "OCR");
+          const payload = ocrPool
+            ? await recognizeWithWorker(ocrPool[index % ocrPool.length], canvas, pageNo)
+            : { text: "", blocks: [], words: [], warning: "OCR engine could not be initialized." };
           const pageText = {
             kind: "ocr",
             body: payload.text,
             blocks: payload.blocks,
             words: payload.words,
-            warning: payload.text ? "" : "OCR did not find readable text. The original page image is still available."
+            warning: payload.text ? "" : (payload.warning || "OCR did not find readable text. The original page image is still available.")
           };
           options.onProgress?.(pageNo, files.length, "Uploading");
           await uploadPage(book.id, pageNo, canvas, pageText);
