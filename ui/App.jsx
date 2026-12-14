@@ -40,8 +40,8 @@ export default function App() {
 
   function apply(next) {
     const value = { ...defaults, ...next };
-    value.dimmer = Math.max(0, Math.min(65, Number(value.dimmer) || 0));
-    value.warm = Math.max(0, Math.min(55, Number(value.warm) || 0));
+    value.dimmer = Math.max(0, Math.min(80, Number(value.dimmer) || 0));
+    value.warm = Math.max(0, Math.min(80, Number(value.warm) || 0));
     setPrefs(value);
     document.documentElement.dataset.theme = value.theme;
     document.documentElement.style.setProperty("--reader-dimmer", String(value.dimmer / 100));
