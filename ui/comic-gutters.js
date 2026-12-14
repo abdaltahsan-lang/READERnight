@@ -49,16 +49,16 @@ export function darkenOuterGutters(canvas, cutoff = 235) {
     queue[tail++] = start;
     visited[start] = 1;
 
+    const add = (next) => {
+      if (!visited[next] && isWhite(next)) {
+        visited[next] = 1;
+        queue[tail++] = next;
+      }
+    };
     while (head < tail) {
       const index = queue[head++];
       const x = index % sampleWidth;
       const y = Math.floor(index / sampleWidth);
-      const add = (next) => {
-        if (!visited[next] && isWhite(next)) {
-          visited[next] = 1;
-          queue[tail++] = next;
-        }
-      };
       if (x > 0) add(index - 1);
       if (x + 1 < sampleWidth) add(index + 1);
       if (y > 0) add(index - sampleWidth);
