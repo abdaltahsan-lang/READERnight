@@ -360,8 +360,30 @@ async function scanPdf(file, options) {
       context.fillStyle = "#fff";
       context.fillRect(0, 0, canvas.width, canvas.height);
       try {
-        await page.render({ canvasContext: context, viewport }).promise;
-        const extracted = textFromPdfItems((await page.getTextContent()).items);
+        const renderTask = page.render({ canvasContext: context, viewport });
+        try {
+          await withTimeout(
+            renderTask.promise,
+            60000,
+            "Rendering timed out on page " + n
+          );
+        } catch (error) {
+          renderTask.cancel();
+          throw error;
+        }
+
+        let extracted = [];
+        let extractionWarning = "";
+        try {
+          const content = await withTimeout(
+            page.getTextContent(),
+            30000,
+            "PDF text extraction timed out on page " + n
+          );
+          extracted = textFromPdfItems(content.items);
+        } catch {
+          extractionWarning = "Embedded text extraction timed out; OCR was used where available.";
+        }
         const embeddedText = extracted.join("\n").slice(0, 12000);
         return {
           n, page, canvas, embeddedText,
@@ -371,7 +393,7 @@ async function scanPdf(file, options) {
             body: embeddedText,
             blocks: extracted.slice(0, 80).map(t => ({ t: t.slice(0, 300), role: "p" })),
             words: [],
-            warning: ""
+            warning: extractionWarning
           }
         };
       } catch (error) {
