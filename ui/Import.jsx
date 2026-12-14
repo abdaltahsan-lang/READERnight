@@ -7,6 +7,37 @@ const MAX_FILE_BYTES = 96 * 1024 * 1024;
 const MAX_PAGES = 1000;
 const MAX_ASSET_BYTES = 1024 * 1024;
 const PDFJS_VERSION = "3.11.174";
+let pdfJsPromise = null;
+
+function loadPdfJs() {
+  if (typeof window !== "undefined" && window.pdfjsLib) {
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.worker.min.js`;
+    return Promise.resolve(window.pdfjsLib);
+  }
+  if (!pdfJsPromise) {
+    pdfJsPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.min.js`;
+      script.async = true;
+      script.crossOrigin = "anonymous";
+      script.onload = () => {
+        if (!window.pdfjsLib) {
+          pdfJsPromise = null;
+          reject(new Error("PDF.js did not initialize."));
+          return;
+        }
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.worker.min.js`;
+        resolve(window.pdfjsLib);
+      };
+      script.onerror = () => {
+        pdfJsPromise = null;
+        reject(new Error("Could not load the PDF reader. Check your connection and retry."));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return pdfJsPromise;
+}
 
 function extension(file) {
   return file.name.split(".").pop().toLowerCase();
@@ -166,8 +197,7 @@ async function uploadPage(bookId, pageNo, canvas, pageText, notifyProgress) {
 
 async function scanPdf(file, options) {
   if (file.size > MAX_FILE_BYTES) throw new Error("PDFs must be 96 MiB or smaller.");
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf");
-  pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.worker.min.js`;
+  const pdfjs = await loadPdfJs();
   const task = pdfjs.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false });
   const pdf = await task.promise;
   const total = pdf.numPages;
