@@ -8,7 +8,7 @@ Nightiex Reader is a private digital reading app for PDFs, scanned documents, im
 - Account registration, login, logout and passphrase change.
 - User-specific libraries, collections, bookmarks and reading progress.
 - PDF extraction with embedded text when available.
-- OCR fallback for scanned pages.
+- Browser-side Tesseract OCR fallback for scanned pages, including English, Bengali and Japanese.
 - Comic page rendering without altering the original artwork.
 - Content-aware comic panel detection using OpenCV heuristics.
 - Comic OCR with extracted words associated with detected panels where possible.
@@ -16,7 +16,7 @@ Nightiex Reader is a private digital reading app for PDFs, scanned documents, im
 - Exact reader-position persistence with conflict protection between open reader sessions.
 - Local Docker setup with Postgres, MinIO, web app and worker.
 - Vercel-ready web configuration.
-- Worker Dockerfile for a long-running OCR processor.
+- Imports are processed in the browser; no separate worker service is required.
 - Neon/Postgres migration.
 - Unit and smoke tests.
 
@@ -118,7 +118,6 @@ Worker:
 - `AWS_SECRET_ACCESS_KEY`
 - `S3_ENDPOINT`
 - `S3_PATH_STYLE`
-- `OCR_DEFAULT` - optional default OCR language.
 
 Do not expose database or storage secrets through `NEXT_PUBLIC_` variables.
 
@@ -147,7 +146,7 @@ The full-page comic image is preserved. The app does not recolour, tint, crop, s
 - OCR quality depends on installed language data and source image quality.
 - Very large files should be split before importing.
 - CBR and EPUB are not implemented.
-- A worker is required for imports; the Vercel app alone cannot process large books reliably.
+- OCR runs in-browser using WebAssembly. Large imports use memory on the user's device, so processing is sequential and pages are compressed before upload.
 
 ## Verification
 
