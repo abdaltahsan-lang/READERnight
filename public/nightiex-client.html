@@ -355,7 +355,7 @@ try{const t=localStorage.getItem("nx.appTheme");if(THEME_KEYS.includes(t))docume
 const PDF_CDN="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
 const PDF_WORKER="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 const JSZIP_CDN="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js";
-const LIMITS={maxPagesPerBook:1000,siteStorageLimitBytes:1024*1024*1024,maxAssetBytes:900*1024,pagesPerPut:4,pagesPerGet:20};
+const LIMITS={maxPagesPerBook:1000,siteStorageLimitBytes:1024*1024*1024,siteStorageReserveBytes:64*1024*1024,maxAssetBytes:900*1024,pagesPerPut:4,pagesPerGet:20};
 const THEMES={black:["#000000","#cfcfd4"],charcoal:["#121214","#d8d8dc"],navy:["#0c1220","#cdd7ea"],warm:["#19150f","#dccfb6"],paper:["#f4efe4","#2b261d"]};
 const DEFAULT_SETTINGS={font:"Merriweather",fs:19,lh:1.75,ls:0,ws:0,pad:20,pg:0.7,al:"left",theme:"charcoal",
  reflow:true,nums:true,hyph:true,foot:true,wt:400,it:false,ul:false,sc:false,up:false,ind:true,dim:0,wm:0,cg:0,cb:false,cd:true,ct:235,fitw:false};
@@ -1786,12 +1786,12 @@ const Diag={async run(report){const add=(n,s,d)=>report(n,s,d);
   const v=JSON.parse(localStorage.getItem(k));localStorage.removeItem(k);
   add("Position mirror",v.p===7&&v.l===3?"pass":"fail","resume mirror write/read")}catch(e){add("Position mirror","info","localStorage unavailable")}}};
 async function VAccount(root,token){document.title="Nightiex — account";
- const isCloud=S.mode==="cloud";let used=0,yourUsed=0,books=[],warning="";
- try{if(isCloud){const d=await api("/api/account");used=d.storageBytes||0;yourUsed=d.userImageBytes||0}
+ const isCloud=S.mode==="cloud";let used=0,yourUsed=0,books=[],warning="",limit=LIMITS.siteStorageLimitBytes-LIMITS.siteStorageReserveBytes;
+ try{if(isCloud){const d=await api("/api/account");used=d.storageBytes||0;yourUsed=d.userImageBytes||0;limit=d.siteStorageLimitBytes||limit}
   else used=await Store.storageUsed();books=await Store.listBooks()}catch(e){warning="Some account details could not load."}
  if(token!==S.token)return;
  const textN=books.filter(b=>b.kind==="text").length,comicN=books.filter(b=>b.kind==="comic").length;
- const name=isCloud?S.user.username:S.profile.name,limit=LIMITS.siteStorageLimitBytes;
+ const name=isCloud?S.user.username:S.profile.name;
  const recent=books.filter(b=>b.lastOpenedAt).slice(0,5);
  root.innerHTML=appBar("account")+`<main class="wrap page" style="max-width:640px"><h1>Account</h1>
   ${warning?`<p class="note error small">${U.esc(warning)}</p>`:""}
@@ -1802,9 +1802,9 @@ async function VAccount(root,token){document.title="Nightiex — account";
   <div class="card"><h3>App theme</h3><p class="small muted">Eight presets, applied everywhere. Reading surfaces and page inversion stay separate.</p>
    <button class="btn block" id="themebtn">Choose app theme · ${APP_THEMES[AppTheme.get()].name}</button></div>
   <div class="card"><h3>Shared site storage</h3>
-   <p class="small muted">${U.bytes(used)} of ${U.bytes(limit)} used across all Nightiex accounts.${isCloud?` Your compressed images: ${U.bytes(yourUsed)}.`:""} PDFs are never stored.</p>
+   <p class="small muted">${isCloud?`${U.bytes(used)} of ${U.bytes(limit)} shared database storage used. Your compressed images: ${U.bytes(yourUsed)}.`:`${U.bytes(used)} stored in this browser profile; it does not use Neon cloud storage.`}</p>
    <div class="progress"><i style="width:${isCloud?U.clamp(Math.round(used/limit*100),0,100):Math.min(100,used/(50*1024*1024)*100)}%"></i></div>
-   <p class="small faint" style="margin:8px 0 0" id="quota"></p></div>
+   <p class="small faint" style="margin:8px 0 0" id="quota">${isCloud?`A ${U.bytes(LIMITS.siteStorageReserveBytes)} reserve is kept below Neon’s ${U.bytes(LIMITS.siteStorageLimitBytes)} project limit.`:"Browser storage is subject to this device’s available quota."}</p></div>
   ${recent.length?`<div class="card"><h3>Recently read</h3>${recent.map(b=>`<div class="kv">
    <a href="#/read/${b.id}">${U.esc(b.title)}</a><span class="faint">${U.rel(b.lastOpenedAt)}</span></div>`).join("")}</div>`:""}
   <div class="card"><h3>Reading data</h3><p class="small muted">Export titles, positions, bookmarks, settings and per-book invert state as JSON.</p>
