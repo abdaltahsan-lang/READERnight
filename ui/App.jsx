@@ -19,8 +19,12 @@ export default function App() {
 
   function apply(next) {
     const value = { ...defaults, ...next };
+    value.dimmer = Math.max(0, Math.min(65, Number(value.dimmer) || 0));
+    value.warm = Math.max(0, Math.min(55, Number(value.warm) || 0));
     setPrefs(value);
     document.documentElement.dataset.theme = value.theme;
+    document.documentElement.style.setProperty("--reader-dimmer", String(value.dimmer / 100));
+    document.documentElement.style.setProperty("--reader-warm", String(value.warm / 100));
   }
 
   async function boot() {
@@ -97,6 +101,7 @@ export default function App() {
 
   return (
     <div className={read ? "app reading" : "app"}>
+      {read && <div className="readingOverlay" aria-hidden="true" />}
       {notice && <aside className="toast" role="alert">{notice}<button onClick={() => setNotice("")}>×</button></aside>}
       {!read && (
         <header className="topbar">
@@ -152,6 +157,9 @@ export default function App() {
           <label>Line height {draft.line}<input type="range" min="1.2" max="2.4" step="0.05" value={draft.line} onChange={e => setDraft({ ...draft, line: Number(e.target.value) })} /></label>
           <label>Measure {draft.width}<input type="range" min="40" max="96" value={draft.width} onChange={e => setDraft({ ...draft, width: Number(e.target.value) })} /></label>
           <label>Alignment<select value={draft.align} onChange={e => setDraft({ ...draft, align: e.target.value })}><option>left</option><option>justify</option></select></label>
+          <label>Screen dimmer · {draft.dimmer}%<input type="range" min="0" max="65" step="1" value={draft.dimmer} onChange={e => setDraft({ ...draft, dimmer: Number(e.target.value) })} /></label>
+          <label>Warm overlay · {draft.warm}%<input type="range" min="0" max="55" step="1" value={draft.warm} onChange={e => setDraft({ ...draft, warm: Number(e.target.value) })} /></label>
+          <button type="button" onClick={() => setDraft({ ...draft, dimmer: 0, warm: 0 })}>Reset lighting</button>
           <p className="sample" style={{ fontFamily: draft.font, fontSize: draft.size, lineHeight: draft.line, textAlign: draft.align, maxWidth: draft.width + "ch" }}>A quiet reader leaves the page in charge. Controls appear when needed and get out of the way when you focus.</p>
           <button className="primary" onClick={async () => { if (await savePrefs(draft)) showSettings(false); }}>Save settings</button>
         </Modal>
