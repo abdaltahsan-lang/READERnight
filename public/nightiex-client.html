@@ -974,7 +974,7 @@ const Scan={
   const stats=QC.stat(nativeText),v=QC.verdict(nativeText,expectBn&&U.BN.test(nativeText));
   const bengaliDocument=mode==="bengali";
   const safeText=stats.chars>=12&&stats.repl===0&&stats.ctrl===0&&(!stats.chars||stats.pua/stats.chars<=.01);
-  const useNative=bengaliDocument?(safeText:(mode?mode==="native":true)&&v.ok);
+  const useNative=bengaliDocument?safeText:((mode?mode==="native":true)&&v.ok);
   if(bengaliDocument&&!useNative)throw new Error("No reliable Unicode text layer on this page. It was not converted to an image.");
   let data;
   if(useNative){
