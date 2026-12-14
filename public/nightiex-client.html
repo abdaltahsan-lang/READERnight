@@ -3,8 +3,8 @@
   NIGHTIEX — single-file client
   ─────────────────────────────────────────────────────────────────────────────
   Reader bar: ‹ back · title · 🎨 Theme · ◐ Invert · ★ · Aa · ⋯
-  Invert (I) flips the WHOLE page to its negative — text, page images, comics,
-  zoom and the read-only viewer. Per book, remembered.
+  Invert (I) flips PDF page content only; app controls and comics stay unchanged.
+  The choice is remembered per book.
   Theme (T) opens reading-surface swatches + the eight app presets.
   Import modes: Auto · Book (text) · Pages (no scan) · Comic.
   "Pages (no scan)" renders every PDF page to an image and saves it — no text
@@ -266,12 +266,12 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .rfoot button{background:none;border:0;color:var(--amber2);cursor:pointer;font-size:11.5px;padding:0}
 .dim{position:fixed;inset:0;z-index:60;background:#000;pointer-events:none}
 .warm{position:fixed;inset:0;z-index:60;background:#ff8c3a;mix-blend-mode:multiply;pointer-events:none}
-/* whole-page inversion */
-.reader-shell.inv[data-mode="scroll"] [data-content]{filter:invert(1) hue-rotate(180deg)}
-.reader-shell.inv[data-mode="swipe"] .swipe{filter:invert(1) hue-rotate(180deg)}
-.reader-shell.inv[data-mode="swipe"] .swipe .swipe-nav,
-.reader-shell.inv[data-mode="swipe"] .swipe .swipe-count{filter:invert(1) hue-rotate(180deg)}
-html.nx-inv .zoomer .zbody img{filter:invert(1) hue-rotate(180deg)}
+/* PDF-page-only inversion: reader chrome, navigation and comics stay untouched. */
+.reader-shell.inv[data-mode="scroll"] [data-content]{background:var(--rinvbg)}
+.reader-shell.inv[data-mode="scroll"] [data-content] .rtext{filter:invert(1) hue-rotate(180deg)}
+.reader-shell.inv[data-mode="swipe"] [data-content] .swipe-body{background:var(--rinvbg)}
+.reader-shell.inv[data-mode="swipe"] [data-content] .swipe-page{filter:invert(1) hue-rotate(180deg)}
+.zoomer.pdf-inv .zbody img{filter:invert(1) hue-rotate(180deg)}
 .viewer.inv .vpage{filter:invert(1) hue-rotate(180deg)}
 .swipe{position:fixed;left:0;right:0;bottom:0;display:flex;flex-direction:column;background:var(--rbg)}
 .swipe-body{flex:1;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
@@ -1153,7 +1153,7 @@ const Samples={
    {h2:"Two ways to save"},
    {p:"Book (text) extracts native Unicode. Pages that fail the quality check are kept as complete page images. Pages (no scan) skips extraction entirely and saves every page as an image — the exact original look."},
    {h2:"Invert and Theme"},
-   {p:"◐ Invert flips the whole page to its negative for night reading. The palette button beside it opens reading surfaces and the eight app themes. Both are one tap away in the reader bar."}],1),
+   {p:"◐ Invert changes PDF page content only. App controls, navigation and comic pages keep their original colors. The palette button opens reading surfaces and app themes."}],1),
   this.layout([{h2:"Shortcuts"},
    {table:[["Action","Key","Where"],["Invert page","I","Reader"],["Theme","T","Reader"],["Bookmark","B","Reader"],["Turn page","→ / ←","Swipe"],["Close panel","Esc","Anywhere"],["Find a book","/","Library"]]},
    {h2:"Comics"},
@@ -1169,7 +1169,7 @@ const Samples={
    {p:"এই লাইনে **গুরুত্বপূর্ণ শব্দটি bold** এবং *এই অংশটি italic* — মিশ্র ফরম্যাটিং সংরক্ষিত।"},
    {p:"Mixed line: বাংলা ও English একসাথে, numbers 12345 and ০১২৩৪৫৬৭৮৯ · দাঁড়ি ॥"}],1,44),
   this.layout([{h2:"রঙ উল্টানো"},
-   {p:"উপরের ◐ Invert বোতামটি চাপলে পুরো পৃষ্ঠার রঙ উল্টে যায় — রাতের পড়ার জন্য। এটি এই বইয়ের জন্য মনে রাখা হয়।"},
+   {p:"◐ Invert চাপলে শুধু PDF পৃষ্ঠার লেখার ও ছবির রং উল্টাবে। অ্যাপের বোতাম, মেনু ও কমিকের রং বদলাবে না। পছন্দটি এই বইয়ের জন্য মনে রাখা হয়।"},
    {p:"লেখা নির্ভরযোগ্য না হলে সম্পূর্ণ আসল পৃষ্ঠাটি ছবি হিসেবে রাখা হয়। কোনো অংশ কাটা পড়ে না।"},
    {center:"॥ সমাপ্ত ॥"}],2,44)]},
  async bnFallbackCanvas(){await Fonts.ready("Noto Sans Bengali");await Fonts.ready("Noto Serif Bengali");
@@ -1297,12 +1297,13 @@ const Samples={
    batch.push({pageNo:i+1,data:{w:e.width,h:e.height,assetId:a2}});cs[i].width=1;cs[i].height=1}
   await Store.putPages(comic.id,batch);await Store.patchBook(comic.id,{position:{p:1,l:0}});
   writeScanSummary(comic.id,{kind:"comic",mode:"comic",total:4,processed:4,native:0,image:4,failed:0,failedPages:[],at:new Date().toISOString()})}};
-function ZoomViewer(src,label){
+function ZoomViewer(src,label,pdfPage=false,inverted=false){
   const el=U.node(`<div class="zoomer" role="dialog" aria-modal="true" aria-label="Zoom page">
    <div class="zbar"><button class="btn icon" data-x aria-label="Close zoom">×</button>
    <span style="flex:1">${U.esc(label||"Original page")} · pinch, scroll or double-tap</span>
    <button class="btn sm" data-out>−</button><button class="btn sm" data-in>+</button><button class="btn sm" data-fit>Fit</button></div>
    <div class="zbody"><img alt="Full original page" draggable="false"></div></div>`);
+  el.dataset.pdfPage=pdfPage?"1":"0";el.classList.toggle("pdf-inv",pdfPage&&inverted);
   document.getElementById("overlays").appendChild(el);document.body.classList.add("lock");
   const body=el.querySelector(".zbody"),img=el.querySelector("img");
   let scale=1,fit=1,tx=0,ty=0,dead=false;const pointers=new Map();let pinch=null,lastTap=0;
@@ -1935,13 +1936,15 @@ async function VReader(root,token,id){
  applyVars(shell,settings);
  const overlay=()=>live||settings;
  function applyOverlays(){const o=overlay();dimEl.style.opacity=o.dim/100;warmEl.style.opacity=o.wm/100;shell.style.setProperty("--cg",o.cg+"px")}
- function applyInvert(){const th=THEMES[settings.theme]||THEMES.charcoal;
-  shell.classList.toggle("inv",inv);shell.dataset.mode=mode;
-  shell.style.background=inv?invertHex(th[0]):"";
-  document.documentElement.classList.toggle("nx-inv",inv);
-  invBtn.setAttribute("aria-pressed",inv)}
+ function applyInvert(){const active=!!(inv&&isText),th=THEMES[settings.theme]||THEMES.charcoal;
+  const pageBg=active?invertHex(th[0]):th[0];
+  shell.classList.toggle("inv",active);shell.dataset.mode=mode;
+  shell.style.setProperty("--rinvbg",pageBg);
+  content.style.background=active&&mode==="scroll"?pageBg:"";
+  invBtn.hidden=!isText;invBtn.setAttribute("aria-pressed",active);
+  document.querySelectorAll(".zoomer[data-pdf-page='1']").forEach(el=>el.classList.toggle("pdf-inv",active))}
  applyOverlays();applyInvert();
- function setInv(v,silent){inv=!!v;try{localStorage.setItem(invKey(id),inv?"1":"0")}catch(e){}
+ function setInv(v,silent){inv=!!(isText&&v);try{localStorage.setItem(invKey(id),inv?"1":"0")}catch(e){}
   applyInvert();if(!silent)UI.toast(inv?"Page colors inverted.":"Page colors restored.")}
  invBtn.onclick=()=>setInv(!inv);
  Fonts.load(settings.font);Fonts.load("Noto Sans Bengali");Fonts.load("Noto Serif Bengali");
@@ -1965,7 +1968,6 @@ async function VReader(root,token,id){
  on(document,"visibilitychange",()=>{if(document.hidden)flush()});
  App.onCleanup(()=>{alive=false;flush();listeners.forEach(f=>f());
   comicObserver&&comicObserver.disconnect();measureEl&&measureEl.remove();comicSrc.clear();
-  document.documentElement.classList.remove("nx-inv");
   document.body.classList.remove("lock");UI.closeSheet(true)});
  function showLoad(t){loadEl.hidden=false;loadTxt.textContent=t}
  function hideLoad(){loadEl.hidden=true}
@@ -2008,7 +2010,7 @@ async function VReader(root,token,id){
    fig.appendChild(img);
    fig.appendChild(U.node(`<span class="pbadge">${b.noScan?`Page ${b.p} · saved without scanning`:"Complete original page · uncropped"}</span>`));
    const zb=U.node(`<button class="btn sm zoombtn">Zoom</button>`);
-   zb.onclick=e=>{e.stopPropagation();Store.assetUrl(id,b.assetId).then(u=>ZoomViewer(u,`Page ${b.p}`)).catch(()=>UI.toast("Image could not load."))};
+   zb.onclick=e=>{e.stopPropagation();Store.assetUrl(id,b.assetId).then(u=>ZoomViewer(u,`Page ${b.p}`,isText,inv)).catch(()=>UI.toast("Image could not load."))};
    fig.appendChild(zb);return fig}
   if(b.type==="img"){const fig=document.createElement("figure");
    const img=document.createElement("img");img.alt="";img.loading="lazy";img.decoding="async";
@@ -2229,7 +2231,7 @@ async function VReader(root,token,id){
   if(e.key==="ArrowRight"&&mode==="swipe"){e.preventDefault();goSwipe(1)}
   if(e.key==="ArrowLeft"&&mode==="swipe"){e.preventDefault();goSwipe(-1)}
   if(e.key.toLowerCase()==="b"){e.preventDefault();toggleBookmark()}
-  if(e.key.toLowerCase()==="i"){e.preventDefault();setInv(!inv)}
+  if(e.key.toLowerCase()==="i"&&isText){e.preventDefault();setInv(!inv)}
   if(e.key.toLowerCase()==="t"){e.preventDefault();themeSheet()}});
  function excerpt(){if(!isText)return"";
   const b=blocks.find(x=>x.type==="text"&&x.spans.some(s=>s.p===position.p&&s.l===position.l))
@@ -2376,7 +2378,7 @@ async function VReader(root,token,id){
   const shot=sh.body.querySelector("[data-shot]"),zoom=sh.body.querySelector("[data-zoom]");
   const aid=d.pageImage?.assetId||d.preview?.assetId;
   if(aid){try{const u=await Store.assetUrl(id,aid);shot.innerHTML=`<img src="${u}" alt="Page ${p}">`;
-    zoom.disabled=false;zoom.onclick=()=>ZoomViewer(u,`Page ${p}`)}
+    zoom.disabled=false;zoom.onclick=()=>ZoomViewer(u,`Page ${p}`,isText,inv)}
    catch(e){shot.innerHTML=`<p class="small muted" style="padding:14px">Preview unavailable.</p>`}}
   else shot.innerHTML=`<p class="small muted" style="padding:14px">No preview stored for this page.</p>`;
   sh.body.querySelector("[data-copy]").onclick=async()=>{
@@ -2389,7 +2391,7 @@ async function VReader(root,token,id){
   const sh=UI.sheet({title:"Menu",content:`
    <button class="switchrow" data-inv aria-pressed="${inv}">
     <span class="sw" aria-hidden="true"></span>
-    <span style="flex:1"><b>Invert page colors</b><small>Whole-page negative for night reading · saved for this book · <span class="kbd">I</span></small></span></button>
+    <span style="flex:1"><b>Invert PDF page colors</b><small>PDF page content only · saved for this book · <span class="kbd">I</span></small></span></button>
    <button class="listgo" data-go="theme" style="margin-bottom:8px"><small>Theme</small><span>Reading surface · ${settings.theme} · app · ${APP_THEMES[AppTheme.get()].name}</span></button>
    <div class="seg" style="margin:10px 0 14px">
     <button data-m="scroll" aria-selected="${mode==="scroll"}">Scroll</button>
@@ -2403,7 +2405,7 @@ async function VReader(root,token,id){
    ${isText?`<button class="listgo" data-go="export" style="margin-bottom:8px"><small>Export text</small><span>Download this book as Unicode .txt</span></button>`:""}
    <p class="small faint" style="margin-top:12px">B bookmark · I invert · T theme · ←/→ turn pages in Swipe · Esc closes panels.</p>`});
   const invRow=sh.body.querySelector("[data-inv]");
-  invRow.onclick=()=>{setInv(!inv);invRow.setAttribute("aria-pressed",inv)};
+  if(invRow){if(isText)invRow.onclick=()=>{setInv(!inv);invRow.setAttribute("aria-pressed",inv)};else invRow.remove()}
   sh.body.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>{const m=b.dataset.m;
    if(m===mode){UI.closeSheet();return}
    mode=m;UI.closeSheet(true);
@@ -2492,7 +2494,7 @@ async function VReader(root,token,id){
    onClose:()=>{live=null;applyOverlays();applyInvert();if(!isText)repaintComics()},
    content:`<button class="switchrow" data-inv aria-pressed="${inv}">
     <span class="sw" aria-hidden="true"></span>
-    <span style="flex:1"><b>Invert page colors</b><small>Whole-page negative · saved for this book · <span class="kbd">I</span></small></span></button>
+    <span style="flex:1"><b>Invert page colors</b><small>PDF page content only · saved for this book · <span class="kbd">I</span></small></span></button>
     <div class="demo" data-demo><div class="demo-text" data-demotext>
      <p lang="en">${DEMO_EN}</p><p lang="bn">${U.esc(DEMO_BN)}</p></div>
      <p class="small faint" style="margin:6px 0 0">Live preview · Done applies typography, Cancel discards it.</p></div>
