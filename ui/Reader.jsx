@@ -521,6 +521,7 @@ export default function Reader({ id, target, user, prefs, notify, openSettings }
               <label>OCR language<select value={lang} onChange={e => setLang(e.target.value)}>{langs.map(([v, s]) => <option key={v} value={v}>{s}</option>)}</select></label>
               <button onClick={reanalyze}>Reprocess this page</button>
               <button onClick={() => go(pos.n, { mode: pos.mode === "panel" ? "page" : "panel" })}>{pos.mode === "panel" ? "Full-page view" : "Panel view"}</button>
+              {book?.treatment === "comic" && <p className="small muted">Only outer-edge white gutter regions are darkened for reading. Speech bubbles remain white, and the saved comic artwork is never changed.</p>}
               {page?.warning && <p>{page.warning}</p>}
             </>
           )}
