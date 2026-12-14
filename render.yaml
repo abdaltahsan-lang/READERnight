@@ -6,17 +6,10 @@ services:
     dockerfilePath: ./worker/Dockerfile
     plan: standard
     envVars:
-      - key: WORKER_DATABASE_URL
-        sync: false
-      - key: S3_BUCKET
-        sync: false
-      - key: AWS_REGION
-        sync: false
-      - key: AWS_ACCESS_KEY_ID
-        sync: false
-      - key: AWS_SECRET_ACCESS_KEY
-        sync: false
-      - key: S3_ENDPOINT
-        sync: false
-      - key: S3_PATH_STYLE
-        sync: false
+      - {key: WORKER_DATABASE_URL, sync: false}
+      - {key: S3_BUCKET, sync: false}
+      - {key: AWS_REGION, sync: false}
+      - {key: AWS_ACCESS_KEY_ID, sync: false}
+      - {key: AWS_SECRET_ACCESS_KEY, sync: false}
+      - {key: S3_ENDPOINT, sync: false}
+      - {key: S3_PATH_STYLE, sync: false}
