@@ -4,6 +4,27 @@ import { api, cached, cache, defaults, msg } from "./client";
 import Library from "./Library";
 import Reader from "./Reader";
 import Modal from "./Modal";
+import { FONT_GROUPS, fontCss, ensureGoogleFont, THEME_OPTIONS, THEME_PALETTES } from "./reading-settings";
+
+
+function SettingRange({ label, value, min, max, step = 1, unit = "", onChange }) {
+  const display = Number.isInteger(value) ? value : Number(value).toFixed(2).replace(/0+$/, "").replace(/\\.$/, "");
+  return (
+    <label className="setting-range">
+      <span>{label}<output>{display}{unit}</output></span>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+    </label>
+  );
+}
+
+function SettingToggle({ checked, onChange, children }) {
+  return (
+    <label className="check">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      {children}
+    </label>
+  );
+}
 
 export default function App() {
   const [user, setUser] = useState(undefined);
@@ -59,6 +80,11 @@ export default function App() {
     return () => clearTimeout(t);
   }, [notice]);
 
+  useEffect(() => {
+    ensureGoogleFont(prefs.font);
+    if (settings) ensureGoogleFont(draft.font);
+  }, [prefs.font, draft.font, settings]);
+
   async function savePrefs(value) {
     try {
       if (user) await api("prefs", { value });
@@ -109,8 +135,8 @@ export default function App() {
             <span>N</span> Nightiex <em>Reader</em>
           </button>
           <nav>
-            <button onClick={() => savePrefs({ ...prefs, theme: prefs.theme === "dark" ? "light" : "dark" })}>
-              {prefs.theme === "dark" ? "Light" : "Dark"}
+            <button onClick={() => savePrefs({ ...prefs, theme: prefs.theme === "light" ? "dark" : "light" })}>
+              {prefs.theme === "light" ? "Dark" : "Light"}
             </button>
             {user && <button onClick={() => showAccount(true)}>Account</button>}
           </nav>
@@ -151,17 +177,93 @@ export default function App() {
 
       {settings && (
         <Modal title="Reading settings" close={() => showSettings(false)}>
-          <label>Theme<select value={draft.theme} onChange={e => setDraft({ ...draft, theme: e.target.value })}><option>dark</option><option>light</option></select></label>
-          <label>Typeface<select value={draft.font} onChange={e => setDraft({ ...draft, font: e.target.value })}><option>serif</option><option>sans-serif</option><option>monospace</option></select></label>
-          <label>Text size {draft.size}<input type="range" min="14" max="32" value={draft.size} onChange={e => setDraft({ ...draft, size: Number(e.target.value) })} /></label>
-          <label>Line height {draft.line}<input type="range" min="1.2" max="2.4" step="0.05" value={draft.line} onChange={e => setDraft({ ...draft, line: Number(e.target.value) })} /></label>
-          <label>Measure {draft.width}<input type="range" min="40" max="96" value={draft.width} onChange={e => setDraft({ ...draft, width: Number(e.target.value) })} /></label>
-          <label>Alignment<select value={draft.align} onChange={e => setDraft({ ...draft, align: e.target.value })}><option>left</option><option>justify</option></select></label>
-          <label>Screen dimmer · {draft.dimmer}%<input type="range" min="0" max="65" step="1" value={draft.dimmer} onChange={e => setDraft({ ...draft, dimmer: Number(e.target.value) })} /></label>
-          <label>Warm overlay · {draft.warm}%<input type="range" min="0" max="55" step="1" value={draft.warm} onChange={e => setDraft({ ...draft, warm: Number(e.target.value) })} /></label>
-          <button type="button" onClick={() => setDraft({ ...draft, dimmer: 0, warm: 0 })}>Reset lighting</button>
-          <p className="sample" style={{ fontFamily: draft.font, fontSize: draft.size, lineHeight: draft.line, textAlign: draft.align, maxWidth: draft.width + "ch" }}>A quiet reader leaves the page in charge. Controls appear when needed and get out of the way when you focus.</p>
-          <button className="primary" onClick={async () => { if (await savePrefs(draft)) showSettings(false); }}>Save settings</button>
+          <div className="reader-settings">
+            <section className="settings-section">
+              <h3>Theme and typeface</h3>
+              <label>Theme
+                <select value={draft.theme} onChange={(e) => setDraft({ ...draft, theme: e.target.value })}>
+                  {THEME_OPTIONS.map((theme) => <option key={theme.value} value={theme.value}>{theme.label}</option>)}
+                </select>
+              </label>
+              <label>Typeface
+                <select value={draft.font} onChange={(e) => setDraft({ ...draft, font: e.target.value })}>
+                  <option value="serif">System serif</option>
+                  <option value="sans-serif">System sans</option>
+                  <option value="monospace">System monospace</option>
+                  {FONT_GROUPS.map(([group, names]) => (
+                    <optgroup label={group} key={group}>
+                      {names.map((name) => <option value={name} key={name}>{name}</option>)}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+            </section>
+
+            <section className="settings-section">
+              <h3>Typography</h3>
+              <div className="setting-grid">
+                <SettingRange label="Text size" value={draft.size} min={12} max={36} onChange={(size) => setDraft({ ...draft, size })} unit=" px" />
+                <SettingRange label="Font weight" value={draft.weight} min={300} max={800} step={100} onChange={(weight) => setDraft({ ...draft, weight })} />
+                <SettingRange label="Line height" value={draft.line} min={1.2} max={2.4} step={0.05} onChange={(line) => setDraft({ ...draft, line })} />
+                <SettingRange label="Line width" value={draft.width} min={40} max={96} onChange={(width) => setDraft({ ...draft, width })} unit=" ch" />
+                <SettingRange label="Letter spacing" value={draft.letterSpacing} min={-0.5} max={3} step={0.1} onChange={(letterSpacing) => setDraft({ ...draft, letterSpacing })} unit=" px" />
+                <SettingRange label="Word spacing" value={draft.wordSpacing} min={0} max={10} step={0.5} onChange={(wordSpacing) => setDraft({ ...draft, wordSpacing })} unit=" px" />
+                <SettingRange label="Side margin" value={draft.sideMargin} min={8} max={48} onChange={(sideMargin) => setDraft({ ...draft, sideMargin })} unit=" px" />
+                <SettingRange label="Paragraph gap" value={draft.paragraphGap} min={0} max={2} step={0.1} onChange={(paragraphGap) => setDraft({ ...draft, paragraphGap })} unit=" em" />
+              </div>
+              <label>Alignment
+                <select value={draft.align} onChange={(e) => setDraft({ ...draft, align: e.target.value })}>
+                  <option value="left">Left</option><option value="justify">Justified</option>
+                </select>
+              </label>
+              <div className="settings-toggles">
+                <SettingToggle checked={draft.weight >= 600} onChange={(checked) => setDraft({ ...draft, weight: checked ? 700 : 400 })}>Bold</SettingToggle>
+                <SettingToggle checked={draft.italic} onChange={(italic) => setDraft({ ...draft, italic })}>Italic</SettingToggle>
+                <SettingToggle checked={draft.underline} onChange={(underline) => setDraft({ ...draft, underline })}>Underline</SettingToggle>
+                <SettingToggle checked={draft.smallCaps} onChange={(smallCaps) => setDraft({ ...draft, smallCaps })}>Small caps</SettingToggle>
+                <SettingToggle checked={draft.uppercase} onChange={(uppercase) => setDraft({ ...draft, uppercase })}>Uppercase</SettingToggle>
+                <SettingToggle checked={draft.indent} onChange={(indent) => setDraft({ ...draft, indent })}>Book-style paragraph indent</SettingToggle>
+              </div>
+            </section>
+
+            <section className="settings-section">
+              <h3>Screen lighting</h3>
+              <div className="setting-grid">
+                <SettingRange label="Dimmer" value={draft.dimmer} min={0} max={80} step={5} onChange={(dimmer) => setDraft({ ...draft, dimmer })} unit="%" />
+                <SettingRange label="Warm overlay" value={draft.warm} min={0} max={80} step={5} onChange={(warm) => setDraft({ ...draft, warm })} unit="%" />
+              </div>
+            </section>
+
+            <section className="settings-section">
+              <h3>Live preview</h3>
+              <div className="sample" style={{
+                background: THEME_PALETTES[draft.theme]?.panel || THEME_PALETTES.dark.panel,
+                color: THEME_PALETTES[draft.theme]?.text || THEME_PALETTES.dark.text,
+                borderColor: THEME_PALETTES[draft.theme]?.line || THEME_PALETTES.dark.line,
+                fontFamily: fontCss(draft.font),
+                fontSize: draft.size,
+                fontWeight: draft.weight,
+                fontStyle: draft.italic ? "italic" : "normal",
+                fontVariant: draft.smallCaps ? "small-caps" : "normal",
+                textTransform: draft.uppercase ? "uppercase" : "none",
+                textDecoration: draft.underline ? "underline" : "none",
+                lineHeight: draft.line,
+                letterSpacing: draft.letterSpacing + "px",
+                wordSpacing: draft.wordSpacing + "px",
+                textAlign: draft.align,
+                maxWidth: draft.width + "ch",
+                padding: draft.sideMargin + "px",
+                margin: "12px auto",
+              }}>
+                <p style={{ margin: 0, textIndent: draft.indent ? "1.2em" : 0 }}>A quiet reader leaves the page in charge. আপনার পড়ার অভিজ্ঞতা নিজের মতো সাজিয়ে নিন.</p>
+              </div>
+            </section>
+
+            <div className="settings-actions">
+              <button type="button" onClick={() => setDraft(defaults)}>Reset defaults</button>
+              <button className="primary" onClick={async () => { if (await savePrefs(draft)) showSettings(false); }}>Save settings</button>
+            </div>
+          </div>
         </Modal>
       )}
 
