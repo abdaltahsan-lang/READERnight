@@ -2,6 +2,11 @@ const nextConfig = {
   reactStrictMode: true,
   output: "standalone",
   poweredByHeader: false,
+  webpack(config) {
+    // PDF.js includes a Node-only optional canvas factory. The app renders PDFs in the browser.
+    config.resolve.alias = { ...config.resolve.alias, canvas: false };
+    return config;
+  },
   async headers() {
     return [
       {
