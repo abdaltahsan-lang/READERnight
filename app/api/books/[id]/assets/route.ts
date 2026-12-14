@@ -73,6 +73,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     if (!asset) return fail(STORAGE_FULL, 413);
     return json({ id: asset.id }, { status: 201 });
   } catch (error) {
+    console.error("[Nightiex] assets POST failed", error);
     return fail(messageOf(error, "Could not store the image."), 500);
   }
 }
