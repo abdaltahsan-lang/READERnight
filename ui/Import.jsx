@@ -166,18 +166,16 @@ async function makeOcrWorker(language, onProgress) {
 async function uploadPage(bookId, pageNo, canvas, pageText, notifyProgress) {
   const encoded = await encodePage(canvas);
   const name = await assetName(encoded.blob, encoded.suffix);
-  const ticket = await api("pageUpload", {
-    id: bookId,
-    n: pageNo,
-    name,
-    size: encoded.blob.size,
-    mime: encoded.mime
-  });
   const form = new FormData();
-  for (const [key, value] of Object.entries(ticket.form.fields || {})) form.append(key, value);
+  form.append("id", bookId);
+  form.append("n", String(pageNo));
+  form.append("name", name);
   form.append("file", encoded.blob, name);
-  const response = await fetch(ticket.form.url, { method: "POST", body: form });
-  if (!response.ok) throw new Error(`Storage upload failed for page ${pageNo} (${response.status}).`);
+  const response = await fetch("/api/page-upload", { method: "POST", body: form });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error || `Page ${pageNo} upload failed (${response.status}).`);
+  }
 
   await api("savePage", {
     id: bookId,
