@@ -56,7 +56,7 @@ export default async function AccountPage() {
         <AccountClient
           username={user.username}
           storageBytes={storageBytes}
-          limitBytes={LIMITS.siteStorageLimitBytes}
+          limitBytes={LIMITS.maxDatabaseBytes}
           books={books}
           comics={comics}
         />
