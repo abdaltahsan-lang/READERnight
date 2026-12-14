@@ -23,8 +23,7 @@
     "next": "^15.3.3",
     "postgres": "^3.4.5",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "tesseract.js": "6.0.1"
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.52.0"
