@@ -31,6 +31,14 @@ export async function userStoredBytes(userId: string): Promise<number> {
   return Number(rows[0]?.used ?? 0);
 }
 
+export async function databaseStoredBytes(): Promise<number> {
+  const sql = db();
+  const rows = (await sql`
+    SELECT pg_database_size(current_database())::bigint AS used
+  `) as Array<{ used: string | number }>;
+  return Number(rows[0]?.used ?? 0);
+}
+
 export function cleanTitle(value: unknown, fallback = "Untitled"): string {
   const text = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
   if (!text) return fallback;
