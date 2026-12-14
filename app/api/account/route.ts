@@ -1,7 +1,8 @@
 import { getCurrentUser } from "@/lib/auth";
-import { userStoredBytes } from "@/lib/books";
+import { databaseStoredBytes, userStoredBytes } from "@/lib/books";
 import { db } from "@/lib/db";
 import { fail, json, messageOf } from "@/lib/http";
+import { LIMITS } from "@/lib/limits";
 import { verifyPassword } from "@/lib/password";
 import { SESSION_COOKIE } from "@/lib/session";
 import { cookies } from "next/headers";
@@ -21,8 +22,16 @@ export async function GET() {
       WHERE user_id = ${user.id}
       GROUP BY kind
     `) as Array<{ kind: string; books: number; pages: number }>;
-    const used = await userStoredBytes(user.id);
-    return json({ storageBytes: used, counts: rows });
+    const [storageBytes, userImageBytes] = await Promise.all([
+      databaseStoredBytes(),
+      userStoredBytes(user.id),
+    ]);
+    return json({
+      storageBytes,
+      userImageBytes,
+      siteStorageLimitBytes: LIMITS.siteStorageLimitBytes,
+      counts: rows,
+    });
   } catch (error) {
     return fail(messageOf(error, "Could not load your account."), 500);
   }
