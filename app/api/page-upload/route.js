@@ -12,10 +12,16 @@ const MAX_BYTES = 1024 * 1024;
 export async function POST(req) {
   try {
     const origin = req.headers.get("origin");
-    const allowedOrigin = process.env.APP_ORIGIN
-      ? new URL(process.env.APP_ORIGIN).origin
-      : `${new URL(req.url).protocol}//${req.headers.get("host")}`;
-    if (origin && origin !== allowedOrigin) {
+    const configuredOrigins = (process.env.APP_ORIGIN || "").split(",")
+      .map(value => {
+        try { return new URL(value.trim()).origin; }
+        catch { return ""; }
+      })
+      .filter(Boolean);
+    const allowedOrigins = configuredOrigins.length
+      ? configuredOrigins
+      : [`${new URL(req.url).protocol}//${req.headers.get("host")}`];
+    if (origin && !allowedOrigins.includes(origin)) {
       return NextResponse.json({ error: "Same-origin request required." }, { status: 403 });
     }
 
