@@ -17,8 +17,10 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   const url = new URL(req.url);
   const pageNo = Math.floor(Number(url.searchParams.get("page") ?? "0"));
   const mime = (req.headers.get("content-type") ?? "").split(";")[0].trim();
+  const assetKey = url.searchParams.get("assetKey");
 
   if (!Number.isFinite(pageNo) || pageNo < 1) return fail("A page number is required.");
+  if (assetKey !== null && !/^[a-zA-Z0-9_-]{1,80}$/.test(assetKey)) return fail("Invalid asset key.");
   if (!ALLOWED.has(mime)) return fail("Images must be WebP or JPEG.", 415);
 
   try {
@@ -43,8 +45,10 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         SELECT a.id
         FROM nx_assets a
         CROSS JOIN storage_lock
-        WHERE a.book_id = ${book.id} AND a.page_no = ${pageNo}
-        ORDER BY a.created_at DESC
+        WHERE ${assetKey}::text IS NOT NULL
+          AND a.book_id = ${book.id}
+          AND a.page_no = ${pageNo}
+          AND a.asset_key = ${assetKey}::text
         LIMIT 1
       ),
       current_usage AS MATERIALIZED (
@@ -53,8 +57,8 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         WHERE NOT EXISTS (SELECT 1 FROM existing)
       ),
       inserted AS (
-        INSERT INTO nx_assets (book_id, page_no, mime, bytes)
-        SELECT ${book.id}, ${pageNo}, ${mime}, ${Buffer.from(body)}
+        INSERT INTO nx_assets (book_id, page_no, mime, bytes, asset_key)
+        SELECT ${book.id}, ${pageNo}, ${mime}, ${Buffer.from(body)}, ${assetKey}::text
         FROM current_usage
         WHERE current_usage.used + ${estimatedBytes} <= ${LIMITS.maxDatabaseBytes}
         RETURNING id
