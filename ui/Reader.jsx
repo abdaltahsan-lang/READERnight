@@ -263,7 +263,7 @@ export default function Reader({ id, target, user, prefs, notify, openSettings }
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 
       const { createWorker } = await import("tesseract.js");
-      worker = await createWorker(lang, 1, {
+      worker = await createWorker(String(lang || "eng").split("+").filter(Boolean), 1, {
         logger: message => {
           if (message.status === "recognizing text") setSync(`OCR ${Math.round((message.progress || 0) * 100)}%`);
         }
