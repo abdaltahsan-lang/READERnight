@@ -10,8 +10,7 @@ Nightiex Reader is a private digital reading app for PDFs, scanned documents, im
 - PDF extraction with embedded text when available.
 - Browser-side Tesseract OCR fallback for scanned pages, including English, Bengali and Japanese.
 - Comic page rendering without altering the original artwork.
-- Content-aware comic panel detection using OpenCV heuristics.
-- Comic OCR with extracted words associated with detected panels where possible.
+- Browser OCR for scanned PDF pages and comic pages.
 - Search across extracted document text and comic dialogue.
 - Exact reader-position persistence with conflict protection between open reader sessions.
 - Browser-side PDF rendering and OCR with direct page-by-page cloud storage.
@@ -116,18 +115,7 @@ Do not expose database or storage secrets through `NEXT_PUBLIC_` variables.
 
 ## Storage model
 
-Original uploaded PDFs are temporary. The worker stores:
-
-- rendered page facsimiles,
-- extracted text blocks,
-- full comic page images,
-- derived panel crops,
-- OCR words,
-- metadata,
-- bookmarks,
-- reading progress.
-
-Deleting a book marks it for cleanup. The worker removes object-storage assets and database records.
+Original PDFs are processed locally and are never uploaded. Nightiex stores compressed page images, extracted text and OCR, metadata, bookmarks, and reading progress. Deleting a book immediately removes its private assets and database records.
 
 ## Comic artwork policy
 
@@ -136,10 +124,11 @@ The full-page comic image is preserved. The app does not recolour, tint, crop, s
 ## Known limits
 
 - Panel detection is heuristic and can miss borderless, overlapping or highly irregular layouts.
-- OCR quality depends on installed language data and source image quality.
-- Very large files should be split before importing.
+- OCR quality depends on browser CPU/memory, downloaded language data, and source image quality.
+- PDFs are limited to 96 MiB and 1,000 pages; very large files should be split before importing.
 - CBR and EPUB are not implemented.
-- OCR runs in-browser using WebAssembly. Large imports use memory on the user's device, so processing is sequential and pages are compressed before upload.
+- OCR runs in-browser using WebAssembly. Large imports use memory on the user's device, so pages are processed sequentially and compressed before upload.
+- A stable internet connection is needed for the first download of PDF.js, Tesseract.js, and the selected OCR language data.
 
 ## Verification
 
