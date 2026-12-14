@@ -88,8 +88,8 @@ export default function AccountClient({
           <i style={{ width: `${usedPct}%` }} />
         </div>
         <p className="small muted" style={{ marginTop: 10, marginBottom: 0 }}>
-          The shared 1 GB allowance includes every account and leaves a small safety margin below
-          Neon&apos;s project limit. PDF files are never stored.
+          This pool is shared by all accounts. Nightiex keeps a 64 MB safety reserve below Neon&apos;s
+          1 GB project limit. PDF files are never stored.
         </p>
       </section>
 
