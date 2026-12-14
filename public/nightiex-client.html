@@ -551,7 +551,7 @@ function settingsLocalKey(){return`nx.settings.${ownerId()}`}
 function readScanSummary(id){try{return JSON.parse(localStorage.getItem(scanKey(id))||"null")}catch(e){return null}}
 function writeScanSummary(id,s){try{localStorage.setItem(scanKey(id),JSON.stringify(s))}catch(e){}}
 async function api(path,opt={}){const method=String(opt.method||"GET").toUpperCase();
- const retryable=method==="GET"||method==="PUT"||(method==="POST"&&/\/assets\?page=/.test(path));
+ const retryable=method==="GET"||method==="PUT"||(method==="POST"&&/\/assets\?page=\d+&assetKey=/.test(path));
  const attempts=retryable?3:1;let res,lastErr;
  for(let a=0;a<attempts;a++){
   try{res=await fetch(path,{cache:"no-store",...opt,headers:opt.body instanceof Blob?{"Content-Type":opt.body.type}:opt.body?{"Content-Type":"application/json",...(opt.headers||{})}:opt.headers});
@@ -618,12 +618,16 @@ const Store={
   if(S.mode==="cloud"){for(let i=0;i<pages.length;i+=LIMITS.pagesPerPut)
    await api(`/api/books/${id}/pages`,{method:"PUT",body:JSON.stringify({pages:pages.slice(i,i+LIMITS.pagesPerPut)})});return}
   await DB.putPages(pages.map(p=>({id:id+"|"+U.pad4(p.pageNo),bookId:id,pageNo:p.pageNo,data:p.data})))},
- async putAsset(bookId,pageNo,blob){
+ async putAsset(bookId,pageNo,blob,assetKey){
   if(S.mode==="cloud"){if(blob.type!=="image/webp"&&blob.type!=="image/jpeg")throw new Error("Cloud storage accepts WebP or JPEG only.");
-   const d=await api(`/api/books/${bookId}/assets?page=${pageNo}`,{method:"POST",body:blob});
+   const key=assetKey?`&assetKey=${encodeURIComponent(assetKey)}`:"";
+   const d=await api(`/api/books/${bookId}/assets?page=${pageNo}${key}`,{method:"POST",body:blob});
    if(!d.id)throw new Error("The server did not return an image id.");return d.id}
-  const id=U.uid();await DB.put("assets",{id,bookId,mime:blob.type,blob,bytes:blob.size});
-  await this.patchBook(bookId,{bytesDelta:blob.size});return id},
+  const id=assetKey?`${bookId}|${U.pad4(pageNo)}|${assetKey}`:U.uid();
+  const previous=assetKey?await DB.get("assets",id):null;
+  await DB.put("assets",{id,bookId,mime:blob.type,blob,bytes:blob.size});
+  const delta=blob.size-(previous?.bytes||0);
+  if(delta)await this.patchBook(bookId,{bytesDelta:delta});return id},
  async assetUrl(bookId,assetId){if(S.mode==="cloud")return`/api/books/${bookId}/assets/${assetId}`;
   const hit=S.assetCache.get(assetId);if(hit){hit.used=Date.now();return hit.url}
   if(S.assetPending.has(assetId))return S.assetPending.get(assetId);
@@ -976,8 +980,8 @@ const Scan={
   if(useNative){
    const images=[];
    if(opts.includeImages&&!bengaliDocument){const figs=await Extract.figures(pdfjs,ex.page,ex.lines);
-    for(const f of figs){const blob=await this.prepareFigure(f.dataUrl);if(!blob)continue;
-     const aid=await Store.putAsset(book.id,n,blob);images.push({assetId:aid,a:f.a,w:f.w,h:f.h})}}
+    for(let fi=0;fi<figs.length;fi++){const f=figs[fi],blob=await this.prepareFigure(f.dataUrl);if(!blob)continue;
+     const aid=await Store.putAsset(book.id,n,blob,`figure-${fi}`);images.push({assetId:aid,a:f.a,w:f.w,h:f.h})}}
    data={lines:ex.lines,src:"native",qc:{ok:v.ok,why:v.why,stat:stats},
     raw:ex.raw.slice(0,20000),recon:nativeText.slice(0,20000)};
    if(images.length)data.images=images;
@@ -986,7 +990,7 @@ const Scan={
    opts.onPhase?.(n,"Keeping the complete page image");
    const r=await Extract.renderPage(pdf,n,1600);
    const enc=await Img.encode(r.canvas,1600,.82);
-   const aid=await Store.putAsset(book.id,n,enc.blob);
+   const aid=await Store.putAsset(book.id,n,enc.blob,"page");
    data={lines:[],src:"image",pageImage:{assetId:aid,w:enc.width,h:enc.height},
     qc:{ok:false,why:v.why.length?v.why:["unrecoverable text"],stat:QC.stat(nativeText)},
     raw:ex.raw.slice(0,20000),recon:nativeText.slice(0,20000)};
@@ -994,7 +998,7 @@ const Scan={
    r.canvas.width=1;r.canvas.height=1}
   if(opts.previews&&data.src!=="image"&&!bengaliDocument){try{
    const r=await Extract.renderPage(pdf,n,480);const pv=await Img.encode(r.canvas,480,.6);
-   const pid=await Store.putAsset(book.id,n,pv.blob);data.preview={assetId:pid,w:pv.width,h:pv.height};
+   const pid=await Store.putAsset(book.id,n,pv.blob,"preview");data.preview={assetId:pid,w:pv.width,h:pv.height};
    r.canvas.width=1;r.canvas.height=1}catch(e){}}
   ex.page.cleanup?.();
   return data},
@@ -1060,7 +1064,7 @@ const Scan={
      const e=await Img.encode(canvas,maxW,convert?.9:q);blob=e.blob;width=e.width;height=e.height}
     bmp.close();bmp=null;
    }else{canvas=await source.render(n);const e=await Img.encode(canvas,maxW,q);blob=e.blob;width=e.width;height=e.height}
-   const aid=await Store.putAsset(book.id,n,blob);
+   const aid=await Store.putAsset(book.id,n,blob,"page");
    counts.image++;
    return noScan
     ?{lines:[],src:"image",noScan:true,pageImage:{assetId:aid,w:width,h:height},
@@ -1281,7 +1285,7 @@ const Samples={
   const bn=await Store.createBook("বাংলা পাঠের নমুনা","text",3);
   const pages=this.bnPages();
   const fb=await this.bnFallbackCanvas();const enc=await Img.encode(fb,1200,.85);
-  const aid=await Store.putAsset(bn.id,3,enc.blob);fb.width=1;fb.height=1;
+  const aid=await Store.putAsset(bn.id,3,enc.blob,"page");fb.width=1;fb.height=1;
   pages.push({pageNo:3,data:{lines:[],src:"image",noScan:true,pageImage:{assetId:aid,w:enc.width,h:enc.height},
    qc:{ok:false,why:["saved as a complete page image (no scan)"],stat:QC.stat("")}}});
   await Store.putPages(bn.id,pages);await Store.patchBook(bn.id,{position:{p:1,l:0}});
@@ -1289,7 +1293,7 @@ const Samples={
   const cs=this.comicPages();const comic=await Store.createBook("The Lamp & the Sea","comic",cs.length);
   const batch=[];
   for(let i=0;i<cs.length;i++){const e=await Img.encode(cs[i],1200,.85);
-   const a2=await Store.putAsset(comic.id,i+1,e.blob);
+   const a2=await Store.putAsset(comic.id,i+1,e.blob,"page");
    batch.push({pageNo:i+1,data:{w:e.width,h:e.height,assetId:a2}});cs[i].width=1;cs[i].height=1}
   await Store.putPages(comic.id,batch);await Store.patchBook(comic.id,{position:{p:1,l:0}});
   writeScanSummary(comic.id,{kind:"comic",mode:"comic",total:4,processed:4,native:0,image:4,failed:0,failedPages:[],at:new Date().toISOString()})}};
