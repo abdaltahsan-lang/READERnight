@@ -86,10 +86,10 @@ export async function POST(req) {
     const warning = typeof meta.warning === "string" ? meta.warning.slice(0, 500) : "";
 
     const sql = db();
-    const [book] = await sql\`
+    const [book] = await sql`
       select id from nr_books
-      where id = \${id} and owner = \${user.id}
-        and state = 'processing' and total >= \${n}\`;
+      where id = ${id} and owner = ${user.id}
+        and state = 'processing' and total >= ${n}`;
     if (!book) fail("Import not found or no longer active.", 404);
 
     const bytes = Buffer.from(await file.arrayBuffer());
@@ -97,29 +97,29 @@ export async function POST(req) {
 
     await uploadPageAsset(id, name, bytes, file.type);
     await sql.begin(async tx => {
-      const [active] = await tx\`
+      const [active] = await tx`
         select id from nr_books
-        where id = \${id} and owner = \${user.id}
-          and state = 'processing' and total >= \${n}
-        for update\`;
+        where id = ${id} and owner = ${user.id}
+          and state = 'processing' and total >= ${n}
+        for update`;
       if (!active) fail("Import is no longer active.", 409);
 
-      await tx\`
+      await tx`
         insert into nr_assets(book,name,bytes)
-        values(\${id},\${name},\${bytes.length})
-        on conflict(book,name) do update set bytes=excluded.bytes\`;
-      await tx\`
+        values(${id},${name},${bytes.length})
+        on conflict(book,name) do update set bytes=excluded.bytes`;
+      await tx`
         insert into nr_pages(book,n,w,h,art,kind,body,blocks,panels,words,warning)
-        values(\${id},\${n},\${width},\${height},\${name},\${kind},\${bodyText},
-          \${tx.json(blocks)},\${tx.json(panels)},\${tx.json(words)},\${warning})
+        values(${id},${n},${width},${height},${name},${kind},${bodyText},
+          ${tx.json(blocks)},${tx.json(panels)},${tx.json(words)},${warning})
         on conflict(book,n) do update set
           w=excluded.w,h=excluded.h,art=excluded.art,kind=excluded.kind,body=excluded.body,
-          blocks=excluded.blocks,panels=excluded.panels,words=excluded.words,warning=excluded.warning\`;
-      await tx\`
+          blocks=excluded.blocks,panels=excluded.panels,words=excluded.words,warning=excluded.warning`;
+      await tx`
         update nr_books set
-          done=(select count(*)::int from nr_pages where book=\${id}),
-          cover=case when \${n}=1 then \${name} else cover end
-        where id=\${id}\`;
+          done=(select count(*)::int from nr_pages where book=${id}),
+          cover=case when ${n}=1 then ${name} else cover end
+        where id=${id}`;
     });
 
     return NextResponse.json({ uploaded: true, page: n }, {
