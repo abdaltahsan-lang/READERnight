@@ -355,7 +355,7 @@ try{const t=localStorage.getItem("nx.appTheme");if(THEME_KEYS.includes(t))docume
 const PDF_CDN="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
 const PDF_WORKER="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 const JSZIP_CDN="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js";
-const LIMITS={maxPagesPerBook:1000,maxUserStoredBytes:150*1024*1024,maxAssetBytes:900*1024,pagesPerPut:4,pagesPerGet:20};
+const LIMITS={maxPagesPerBook:1000,siteStorageLimitBytes:1024*1024*1024,maxAssetBytes:900*1024,pagesPerPut:4,pagesPerGet:20};
 const THEMES={black:["#000000","#cfcfd4"],charcoal:["#121214","#d8d8dc"],navy:["#0c1220","#cdd7ea"],warm:["#19150f","#dccfb6"],paper:["#f4efe4","#2b261d"]};
 const DEFAULT_SETTINGS={font:"Merriweather",fs:19,lh:1.75,ls:0,ws:0,pad:20,pg:0.7,al:"left",theme:"charcoal",
  reflow:true,nums:true,hyph:true,foot:true,wt:400,it:false,ul:false,sc:false,up:false,ind:true,dim:0,wm:0,cg:0,cb:false,cd:true,ct:235,fitw:false};
@@ -392,7 +392,7 @@ const U={
  clamp(n,a,b){return Math.max(a,Math.min(b,n))},
  uid(){return crypto.randomUUID?crypto.randomUUID():Date.now().toString(16)+"-"+Math.random().toString(16).slice(2)},
  pad4(n){return String(n).padStart(4,"0")},
- bytes(n){if(n<1024)return n+" B";if(n<1048576)return Math.round(n/1024)+" KB";return (n/1048576).toFixed(1)+" MB"},
+ bytes(n){if(n<1024)return n+" B";if(n<1048576)return Math.round(n/1024)+" KB";if(n<1073741824)return (n/1048576).toFixed(1)+" MB";return (n/1073741824).toFixed(2)+" GB"},
  rel(iso){if(!iso)return"";const t=new Date(iso).getTime();if(!isFinite(t))return"";const m=Math.round((Date.now()-t)/60000);
   if(m<1)return"just now";if(m<60)return m+" min ago";const h=Math.round(m/60);if(h<24)return h+" h ago";const d=Math.round(h/24);
   if(d<30)return d+" d ago";return new Date(t).toLocaleDateString()},
@@ -758,8 +758,8 @@ const Paint={key(st){return[st.cd,st.ct].join()},
   if(!rb.length&&!cb.length)return false;
   const image=ctx.getImageData(0,0,W,H),d=image.data,sy=H/ph,sx=W/pw,soft=25;
   const darken=(x0,y0,x1,y1)=>{for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const j=(y*W+x)*4,m=Math.min(d[j],d[j+1],d[j+2]);
-   if(m>=th){d[j]=24;d[j+1]=24;d[j+2]=27}
-   else if(m>=th-soft){const f=(m-(th-soft))/soft;d[j]=Math.round(24+(d[j]-24)*f);d[j+1]=Math.round(24+(d[j+1]-24)*f);d[j+2]=Math.round(27+(d[j+2]-27)*f)}}};
+   if(m>=th){d[j]=0;d[j+1]=0;d[j+2]=0}
+   else if(m>=th-soft){const f=(m-(th-soft))/soft;d[j]=Math.round(d[j]*(1-f));d[j+1]=Math.round(d[j+1]*(1-f));d[j+2]=Math.round(d[j+2]*(1-f))}}};
   for(const[a,b]of rb)darken(0,Math.floor(a*sy),W,Math.min(H,Math.ceil(b*sy)));
   for(const[a,b]of cb)darken(Math.floor(a*sx),0,Math.min(W,Math.ceil(b*sx)),H);
   ctx.putImageData(image,0,0);return true},
@@ -768,7 +768,7 @@ const Paint={key(st){return[st.cd,st.ct].join()},
   x.fillStyle="#fff";x.beginPath();x.arc(100,70,34,0,7);x.fill();x.strokeStyle="#111";x.lineWidth=3;x.stroke();
   this.paint(c,{cd:true,ct:235});const d=x.getImageData(0,0,200,300).data;
   const px=(a,b)=>d[(b*200+a)*4];
-  const g=px(100,140)<80,p=px(30,30)<40,b=px(85,60)>230,m=px(100,4)>230;
+  const g=px(100,140)<8,p=px(30,30)<40,b=px(85,60)>230,m=px(100,4)>230;
   return{ok:g&&p&&b&&m,detail:`gutter ${g?"removed":"kept"}, panel ${p?"kept":"LOST"}, bubble ${b?"white":"DARK"}, margin ${m?"kept":"cropped"}`}}};
 const Loaders={pdf:null,zip:null,
  script(src,g){return new Promise((res,rej)=>{if(window[g])return res(window[g]);
@@ -1786,11 +1786,12 @@ const Diag={async run(report){const add=(n,s,d)=>report(n,s,d);
   const v=JSON.parse(localStorage.getItem(k));localStorage.removeItem(k);
   add("Position mirror",v.p===7&&v.l===3?"pass":"fail","resume mirror write/read")}catch(e){add("Position mirror","info","localStorage unavailable")}}};
 async function VAccount(root,token){document.title="Nightiex — account";
- const isCloud=S.mode==="cloud";let used=0,books=[],warning="";
- try{used=await Store.storageUsed();books=await Store.listBooks()}catch(e){warning="Some account details could not load."}
+ const isCloud=S.mode==="cloud";let used=0,yourUsed=0,books=[],warning="";
+ try{if(isCloud){const d=await api("/api/account");used=d.storageBytes||0;yourUsed=d.userImageBytes||0}
+  else used=await Store.storageUsed();books=await Store.listBooks()}catch(e){warning="Some account details could not load."}
  if(token!==S.token)return;
  const textN=books.filter(b=>b.kind==="text").length,comicN=books.filter(b=>b.kind==="comic").length;
- const name=isCloud?S.user.username:S.profile.name,limit=LIMITS.maxUserStoredBytes;
+ const name=isCloud?S.user.username:S.profile.name,limit=LIMITS.siteStorageLimitBytes;
  const recent=books.filter(b=>b.lastOpenedAt).slice(0,5);
  root.innerHTML=appBar("account")+`<main class="wrap page" style="max-width:640px"><h1>Account</h1>
   ${warning?`<p class="note error small">${U.esc(warning)}</p>`:""}
@@ -1800,8 +1801,8 @@ async function VAccount(root,token){document.title="Nightiex — account";
    <span class="badge">${isCloud?"Cloud":"This device"}</span></div></div>
   <div class="card"><h3>App theme</h3><p class="small muted">Eight presets, applied everywhere. Reading surfaces and page inversion stay separate.</p>
    <button class="btn block" id="themebtn">Choose app theme · ${APP_THEMES[AppTheme.get()].name}</button></div>
-  <div class="card"><h3>Storage used</h3>
-   <p class="small muted">${U.bytes(used)}${isCloud?` of ${U.bytes(limit)}`:""} of images. PDFs are never stored.</p>
+  <div class="card"><h3>Shared site storage</h3>
+   <p class="small muted">${U.bytes(used)} of ${U.bytes(limit)} used across all Nightiex accounts.${isCloud?` Your compressed images: ${U.bytes(yourUsed)}.`:""} PDFs are never stored.</p>
    <div class="progress"><i style="width:${isCloud?U.clamp(Math.round(used/limit*100),0,100):Math.min(100,used/(50*1024*1024)*100)}%"></i></div>
    <p class="small faint" style="margin:8px 0 0" id="quota"></p></div>
   ${recent.length?`<div class="card"><h3>Recently read</h3>${recent.map(b=>`<div class="kv">
