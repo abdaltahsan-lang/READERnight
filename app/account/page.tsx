@@ -2,7 +2,7 @@ import Link from "next/link";
 import AccountClient from "@/components/AccountClient";
 import BottomNav from "@/components/BottomNav";
 import { requireUser } from "@/lib/auth";
-import { userStoredBytes } from "@/lib/books";
+import { databaseStoredBytes } from "@/lib/books";
 import { db } from "@/lib/db";
 import { LIMITS } from "@/lib/limits";
 
@@ -28,7 +28,7 @@ export default async function AccountPage() {
       if (row.kind === "comic") comics = row.total;
       else books = row.total;
     }
-    storageBytes = await userStoredBytes(user.id);
+    storageBytes = await databaseStoredBytes();
   } catch {
     warning = "Some account details could not load.";
   }
@@ -56,7 +56,7 @@ export default async function AccountPage() {
         <AccountClient
           username={user.username}
           storageBytes={storageBytes}
-          limitBytes={LIMITS.maxUserStoredBytes}
+          limitBytes={LIMITS.siteStorageLimitBytes}
           books={books}
           comics={comics}
         />
