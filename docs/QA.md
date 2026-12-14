@@ -60,3 +60,20 @@
 - Test dark theme.
 - Test every visible button.
 - Check browser console and worker logs.
+
+## Comic gutter preservation
+
+- Import a comic page with a clear white speech bubble and visible white gutters.
+- Confirm the page margins/gutters are darkened in full-page and continuous reading modes.
+- Confirm the speech bubble interior and lettering remain white and unchanged.
+- Switch to panel mode and confirm panel crops still show their original artwork.
+- Confirm the saved page asset is still the original uploaded/rendered image; gutter processing is display-only.
+- Check a page with no clear outer gutter: processing should safely leave the source image visible rather than hiding it.
+
+## Reader themes and typography
+
+- Choose each Light, Night, Black, Charcoal, Navy and Warm theme.
+- Save, reload and confirm the selected theme persists for the signed-in user.
+- Change font, weight, spacing, side margins, paragraph spacing and style toggles.
+- Confirm the reader preview updates and saved settings are restored after reload.
+- Confirm older user preferences still load with sensible defaults for new controls.
