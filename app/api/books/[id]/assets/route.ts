@@ -39,15 +39,30 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       WITH storage_lock AS MATERIALIZED (
         SELECT pg_advisory_xact_lock(${LIMITS.storageLockKey}::bigint)
       ),
+      existing AS MATERIALIZED (
+        SELECT a.id
+        FROM nx_assets a
+        CROSS JOIN storage_lock
+        WHERE a.book_id = ${book.id} AND a.page_no = ${pageNo}
+        ORDER BY a.created_at DESC
+        LIMIT 1
+      ),
       current_usage AS MATERIALIZED (
         SELECT pg_database_size(current_database())::bigint AS used
         FROM storage_lock
+        WHERE NOT EXISTS (SELECT 1 FROM existing)
+      ),
+      inserted AS (
+        INSERT INTO nx_assets (book_id, page_no, mime, bytes)
+        SELECT ${book.id}, ${pageNo}, ${mime}, ${Buffer.from(body)}
+        FROM current_usage
+        WHERE current_usage.used + ${estimatedBytes} <= ${LIMITS.maxDatabaseBytes}
+        RETURNING id
       )
-      INSERT INTO nx_assets (book_id, page_no, mime, bytes)
-      SELECT ${book.id}, ${pageNo}, ${mime}, ${Buffer.from(body)}
-      FROM current_usage
-      WHERE current_usage.used + ${estimatedBytes} <= ${LIMITS.maxDatabaseBytes}
-      RETURNING id
+      SELECT id FROM inserted
+      UNION ALL
+      SELECT id FROM existing
+      LIMIT 1
     `) as Array<{ id: string }>;
 
     const asset = rows[0];
