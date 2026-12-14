@@ -12,6 +12,8 @@ interface IncomingPage {
   data?: unknown;
 }
 
+const STORAGE_FULL = "Nightiex has reached its shared Neon storage allowance. The site has a 1 GiB project limit; remove unused books or images to free space.";
+
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   const user = await getCurrentUser();
   if (!user) return fail("Sign in first.", 401);
@@ -80,11 +82,23 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
 
     const sql = db();
     for (const page of cleaned) {
-      await sql`
+      const estimatedBytes = Math.ceil(Buffer.byteLength(page.data, "utf8") * 1.25);
+      const saved = (await sql`
+        WITH storage_lock AS MATERIALIZED (
+          SELECT pg_advisory_xact_lock(${LIMITS.storageLockKey}::bigint)
+        ),
+        current_usage AS MATERIALIZED (
+          SELECT pg_database_size(current_database())::bigint AS used
+          FROM storage_lock
+        )
         INSERT INTO nx_pages (book_id, page_no, data)
-        VALUES (${book.id}, ${page.pageNo}, ${page.data}::jsonb)
+        SELECT ${book.id}, ${page.pageNo}, ${page.data}::jsonb
+        FROM current_usage
+        WHERE current_usage.used + ${estimatedBytes} <= ${LIMITS.maxDatabaseBytes}
         ON CONFLICT (book_id, page_no) DO UPDATE SET data = EXCLUDED.data
-      `;
+        RETURNING page_no
+      `) as Array<{ page_no: number }>;
+      if (!saved.length) return fail(STORAGE_FULL, 413);
     }
 
     return json({ saved: cleaned.map((p) => p.pageNo) });
