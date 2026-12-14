@@ -103,6 +103,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
 
     return json({ saved: cleaned.map((p) => p.pageNo) });
   } catch (error) {
+    console.error("[Nightiex] pages PUT failed", error);
     return fail(messageOf(error, "Could not save the pages."), 500);
   }
 }
