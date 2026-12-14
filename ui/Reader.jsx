@@ -3,12 +3,98 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, art, cache, cached, langs, msg } from "./client";
 import { initialPosition, orderedPanels, pageNumber } from "../lib/position.mjs";
 import Modal from "./Modal";
+import { fontCss } from "./reading-settings";
+import { darkenOuterGutters } from "./comic-gutters";
 
 const modeLabels = { text: "Text", page: "Original page", strip: "Continuous", panel: "Panels" };
 const clamp = n => Math.max(0, Math.min(1, n || 0));
 
-function PageImage({ id, name, n, width, height }) {
-  return <img src={art(id, name)} alt={`Page ${n}`} width={width} height={height} loading="lazy" draggable="false" />;
+function PageImage({ id, name, n, width, height, gutters = false }) {
+  const src = art(id, name);
+  const wrapper = useRef(null);
+  const canvasRef = useRef(null);
+  const [near, setNear] = useState(false);
+  const [processed, setProcessed] = useState(false);
+
+  useEffect(() => {
+    if (!gutters) {
+      setNear(false);
+      setProcessed(false);
+      return;
+    }
+    const node = wrapper.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => entries.forEach((entry) => setNear(entry.isIntersecting)),
+      { rootMargin: "900px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [gutters]);
+
+  useEffect(() => {
+    if (!gutters || !near) {
+      setProcessed(false);
+      if (canvasRef.current) {
+        canvasRef.current.width = 1;
+        canvasRef.current.height = 1;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setProcessed(false);
+    const image = new Image();
+    image.decoding = "async";
+    image.onload = () => {
+      if (cancelled || !canvasRef.current) return;
+      const canvas = canvasRef.current;
+      canvas.width = image.naturalWidth || width;
+      canvas.height = image.naturalHeight || height;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) return;
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      try {
+        darkenOuterGutters(canvas);
+        if (!cancelled) setProcessed(true);
+      } catch {
+        if (!cancelled) setProcessed(false);
+      }
+    };
+    image.onerror = () => {
+      if (!cancelled) setProcessed(false);
+    };
+    image.src = src;
+    return () => {
+      cancelled = true;
+    };
+  }, [gutters, near, src, width, height]);
+
+  if (!gutters) {
+    return <img src={src} alt={`Page ${n}`} width={width} height={height} loading="lazy" draggable="false" />;
+  }
+
+  return (
+    <div ref={wrapper} className="comic-art" style={{ width: "100%", aspectRatio: `${width} / ${height}` }}>
+      <img
+        src={src}
+        alt={`Page ${n}`}
+        width={width}
+        height={height}
+        loading="lazy"
+        draggable="false"
+        style={{ display: processed ? "none" : "block" }}
+      />
+      <canvas
+        ref={canvasRef}
+        aria-label={`Comic page ${n} with gutters darkened`}
+        style={{ display: processed ? "block" : "none", width: "100%", height: "auto" }}
+      />
+    </div>
+  );
 }
 
 export default function Reader({ id, target, user, prefs, notify, openSettings }) {
@@ -340,12 +426,31 @@ export default function Reader({ id, target, user, prefs, notify, openSettings }
               <div className="strip">
                 {geo.map(g => (
                   <div key={g.n} data-page={g.n} style={{ aspectRatio: `${g.w}/${g.h}` }}>
-                    {Math.abs(g.n - pos.n) <= 3 && <PageImage id={id} name={g.art} n={g.n} width={g.w} height={g.h} />}
+                    {Math.abs(g.n - pos.n) <= 3 && <PageImage id={id} name={g.art} n={g.n} width={g.w} height={g.h} gutters={book?.treatment === "comic"} />}
                   </div>
                 ))}
               </div>
             ) : pos.mode === "text" ? (
-              <article className="paper" style={{ fontFamily: prefs.font, fontSize: prefs.size, lineHeight: prefs.line, maxWidth: `${prefs.width}ch`, textAlign: prefs.align }}>
+              <article
+                className={`paper${prefs.indent ? " indented" : ""}`}
+                style={{
+                  fontFamily: fontCss(prefs.font),
+                  fontSize: prefs.size,
+                  fontWeight: prefs.weight ?? 400,
+                  fontStyle: prefs.italic ? "italic" : "normal",
+                  fontVariant: prefs.smallCaps ? "small-caps" : "normal",
+                  textTransform: prefs.uppercase ? "uppercase" : "none",
+                  textDecoration: prefs.underline ? "underline" : "none",
+                  lineHeight: prefs.line,
+                  letterSpacing: `${prefs.letterSpacing ?? 0}px`,
+                  wordSpacing: `${prefs.wordSpacing ?? 0}px`,
+                  paddingLeft: `${prefs.sideMargin ?? 20}px`,
+                  paddingRight: `${prefs.sideMargin ?? 20}px`,
+                  maxWidth: `${prefs.width}ch`,
+                  textAlign: prefs.align,
+                  "--paragraph-gap": `${prefs.paragraphGap ?? 0.7}em`,
+                }}
+              >
                 <p className="eyebrow">Page {page.n} · {page.kind === "embedded" ? "Embedded text" : "OCR text"}</p>
                 {page.blocks.length ? page.blocks.map((b, i) => b.role === "h" ? <h2 data-block={i} key={i}>{b.t}</h2> : <p data-block={i} key={i}>{b.t}</p>) : <p>No text was extracted from this page.</p>}
                 {page.warning && <small>{page.warning}</small>}
@@ -365,7 +470,7 @@ export default function Reader({ id, target, user, prefs, notify, openSettings }
             ) : (
               <div className="facsimile">
                 {pos.mode === "panel" && <p>No confident panels on this page. Showing the original page.</p>}
-                <PageImage id={id} name={page.art} n={page.n} width={page.w} height={page.h} />
+                <PageImage id={id} name={page.art} n={page.n} width={page.w} height={page.h} gutters={book?.treatment === "comic"} />
               </div>
             )
           )}
