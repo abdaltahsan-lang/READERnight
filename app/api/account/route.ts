@@ -29,7 +29,9 @@ export async function GET() {
     return json({
       storageBytes,
       userImageBytes,
-      siteStorageLimitBytes: LIMITS.siteStorageLimitBytes,
+      siteStorageLimitBytes: LIMITS.maxDatabaseBytes,
+      neonProjectLimitBytes: LIMITS.siteStorageLimitBytes,
+      storageReserveBytes: LIMITS.storageReserveBytes,
       counts: rows,
     });
   } catch (error) {
