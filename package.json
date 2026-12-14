@@ -11,7 +11,7 @@
     "build": "next build",
     "start": "next start",
     "migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
-    "test": "node --test tests/position.test.mjs",
+    "test": "node --test tests/position.test.mjs && python3 -m unittest discover -s tests -p 'test_worker.py'",
     "test:e2e": "playwright test",
     "fixtures": "python3 scripts/make-fixtures.py"
   },
