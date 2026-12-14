@@ -40,6 +40,8 @@ export function darkenOuterGutters(canvas, cutoff = 235) {
     return data[offset] >= cutoff && data[offset + 1] >= cutoff && data[offset + 2] >= cutoff;
   };
 
+  let foundGutter = false;
+
   function flood(start) {
     if (visited[start] || !isWhite(start)) return;
     let head = 0;
@@ -51,21 +53,20 @@ export function darkenOuterGutters(canvas, cutoff = 235) {
       const index = queue[head++];
       const x = index % sampleWidth;
       const y = Math.floor(index / sampleWidth);
-      const neighbors = [];
-      if (x > 0) neighbors.push(index - 1);
-      if (x + 1 < sampleWidth) neighbors.push(index + 1);
-      if (y > 0) neighbors.push(index - sampleWidth);
-      if (y + 1 < sampleHeight) neighbors.push(index + sampleWidth);
-
-      for (const next of neighbors) {
+      const add = (next) => {
         if (!visited[next] && isWhite(next)) {
           visited[next] = 1;
           queue[tail++] = next;
         }
-      }
+      };
+      if (x > 0) add(index - 1);
+      if (x + 1 < sampleWidth) add(index + 1);
+      if (y > 0) add(index - sampleWidth);
+      if (y + 1 < sampleHeight) add(index + sampleWidth);
     }
 
     if (tail < minArea || tail > maxArea) return;
+    foundGutter = true;
     for (let i = 0; i < tail; i++) {
       const offset = queue[i] * 4;
       out[offset] = 19;
@@ -84,8 +85,7 @@ export function darkenOuterGutters(canvas, cutoff = 235) {
     flood(y * sampleWidth + sampleWidth - 1);
   }
 
-  const any = out.some((value, index) => index % 4 === 3 && value > 0);
-  if (!any) return false;
+  if (!foundGutter) return false;
 
   const overlayCanvas = document.createElement("canvas");
   overlayCanvas.width = sampleWidth;
