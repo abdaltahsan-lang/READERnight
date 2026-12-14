@@ -14,7 +14,7 @@ Nightiex Reader is a private digital reading app for PDFs, scanned documents, im
 - Comic OCR with extracted words associated with detected panels where possible.
 - Search across extracted document text and comic dialogue.
 - Exact reader-position persistence with conflict protection between open reader sessions.
-- Local Docker setup with Postgres, MinIO, web app and worker.
+- Browser-side PDF rendering and OCR with direct page-by-page cloud storage.
 - Vercel-ready web configuration.
 - Imports are processed in the browser; no separate worker service is required.
 - Neon/Postgres migration.
@@ -44,9 +44,7 @@ Unsupported formats are rejected instead of being shown as fake working features
 
 Requirements:
 
-- Docker with Compose
-- Python 3
-- Node 22 if you want to run tests outside Docker
+- Node.js 22
 
 Create local credentials:
 
@@ -60,7 +58,7 @@ Open:
 
     http://localhost:3000
 
-The first worker image build installs OCR language packs and Python imaging dependencies.
+PDF rendering and OCR libraries load only when an import starts.
 
 ## Local tests
 
@@ -81,19 +79,14 @@ Create simple comic image fixtures:
 
     npm run fixtures
 
-## Production preview deployment
+## Production deployment
 
-Recommended preview architecture:
+1. Create a dedicated Neon branch and private S3-compatible bucket for the app.
+2. Run the additive database migrations against that branch.
+3. Set the web app's database and private storage variables in Vercel.
+4. Deploy the Next.js application.
 
-1. Create a dedicated Neon branch for preview.
-2. Create a private S3-compatible bucket for preview.
-3. Run the migration against the preview database:
-
-       DATABASE_URL="..." npm run migrate
-
-4. Deploy the Next.js app to Vercel.
-5. Deploy `worker/Dockerfile` as a persistent worker on Render, Fly, Railway, ECS or another worker host.
-6. Set the same database and storage variables on both Vercel and the worker.
+PDFs are processed in the browser. The original PDF is not uploaded; only compressed page images and extracted text are stored. No separate worker host is required.
 
 ## Environment variables
 
