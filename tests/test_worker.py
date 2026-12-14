@@ -111,4 +111,32 @@ class DocumentTests(unittest.TestCase):
 class AnalysisTests(unittest.TestCase):
  def test_panel_detection_returns_content_coordinates(self):
   image = Image.new('RGB', (900, 1200), 'white')
-  draw = ImageDraw.Draw(image
+  draw = ImageDraw.Draw(image)
+  for box in [(45, 45, 855, 335), (45, 380, 420, 760), (470, 380, 855, 760), (45, 805, 855, 1155)]:
+   draw.rectangle(box, outline='black', width=9)
+  try:
+   panels = analysis.detect_panels(image)
+   self.assertGreaterEqual(len(panels), 2)
+   for panel in panels:
+    x, y, X, Y = panel['box']
+    self.assertTrue(0 <= x < X <= image.width)
+    self.assertTrue(0 <= y < Y <= image.height)
+  finally:
+   image.close()
+
+ def test_ocr_failure_retains_original_and_embedded_text(self):
+  image = Image.new('RGB', (300, 450), 'white')
+  embedded = [{'t': 'Already extracted text.', 'role': 'p'}]
+  try:
+   with patch.object(analysis, 'ocr', side_effect=RuntimeError('forced failure')):
+    blocks, words, panels, warning, comic = analysis.analyze(
+     image, embedded, 'text', 'eng', force=True
+    )
+   self.assertEqual(blocks, embedded)
+   self.assertIn('did not finish', warning)
+   self.assertEqual(image.getpixel((0, 0)), (255, 255, 255))
+  finally:
+   image.close()
+
+if __name__ == '__main__':
+ unittest.main()
