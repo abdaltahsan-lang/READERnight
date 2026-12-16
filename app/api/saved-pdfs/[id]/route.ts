@@ -73,6 +73,48 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
   }
 }
 
+
+export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+  const user = await getCurrentUser();
+  if (!user) return fail("Sign in first.", 401);
+
+  let body: { readerBookId?: unknown };
+  try {
+    body = (await req.json()) as typeof body;
+  } catch {
+    return fail("Send a reader book id or null.");
+  }
+
+  const readerBookId = body.readerBookId;
+  if (readerBookId !== null && (typeof readerBookId !== "string" || !/^[0-9a-f-]{36}$/i.test(readerBookId))) {
+    return fail("Invalid reader book id.");
+  }
+
+  try {
+    const sql = db();
+    if (readerBookId) {
+      const owned = (await sql`
+        SELECT id FROM nx_books
+        WHERE id = ${readerBookId} AND user_id = ${user.id}
+        LIMIT 1
+      `) as Array<{ id: string }>;
+      if (!owned.length) return fail("Reader book not found.", 404);
+    }
+
+    const rows = (await sql`
+      UPDATE nx_saved_pdfs
+      SET reader_book_id = ${readerBookId}
+      WHERE id = ${params.id} AND user_id = ${user.id}
+      RETURNING reader_book_id
+    `) as Array<{ reader_book_id: string | null }>;
+    if (!rows.length) return fail("Saved PDF not found.", 404);
+    return json({ readerBookId: rows[0].reader_book_id });
+  } catch (error) {
+    console.error("[Nightiex] saved PDF reader link failed", error);
+    return fail(messageOf(error, "Could not link this PDF to its reader copy."), 500);
+  }
+}
+
 export async function DELETE(_req: Request, { params }: { params: { id: string } }) {
   const user = await getCurrentUser();
   if (!user) return fail("Sign in first.", 401);
