@@ -684,6 +684,47 @@ const Store={
  },
  async deleteSavedPdf(id){return api("/api/saved-pdfs/"+encodeURIComponent(id),{method:"DELETE"})},
  deleteAccount:(password)=>api("/api/account",{method:"DELETE",body:JSON.stringify({password,confirm:"DELETE"})})};
+async function openSavedPdfRecord(saved,button,onLinked=()=>{}){
+ if(!saved||!saved.id||button.disabled)return;
+ const label=button.textContent;button.disabled=true;
+ try{
+  if(saved.readerBookId){
+   const existing=await Store.getBook(saved.readerBookId);
+   if(existing){App.go("#/read/"+existing.id);return}
+   saved.readerBookId=null;
+   await Store.linkSavedPdfReader(saved.id,null);
+   onLinked(saved);
+  }
+  button.textContent="Loading PDF…";
+  const file=await Store.getSavedPdfFile(saved.id,saved.filename);
+  const preopened=await Extract.openFile(file);
+  try{
+   const total=preopened.pdf.numPages;
+   if(total>LIMITS.maxPagesPerBook)throw new Error("This PDF has "+total+" pages. The reader limit is "+LIMITS.maxPagesPerBook+".");
+   button.textContent="Checking text…";
+   const strategy=await Scan.probe(preopened.pdf,{});
+   const onProgress=(page,count)=>{button.textContent="Preparing reader · "+page+"/"+count};
+   const onPhase=(page,phase)=>{button.textContent=page?"Page "+page+" · "+phase:phase};
+   const opts={includeImages:true,quality:"hd",previews:true,onProgress,onPhase};
+   const result=strategy.mode==="native"
+    ?await Scan.text(file,preopened,opts)
+    :await Scan.pages([file],preopened,opts);
+   button.textContent="Saving reader link…";
+   try{await Store.linkSavedPdfReader(saved.id,result.book.id)}
+   catch(error){await Store.deleteBook(result.book.id).catch(()=>{});throw error}
+   saved.readerBookId=result.book.id;
+   onLinked(saved);
+   UI.toast("Reader copy ready. Your original cloud PDF remains unchanged.");
+   App.go("#/read/"+result.book.id);
+  }finally{
+   try{await preopened.pdf.destroy()}catch(e){}
+  }
+ }catch(error){
+  UI.toast(error.message||"Could not open this PDF in the reader.");
+  button.disabled=false;button.textContent=label;
+ }
+}
+
 const UI={toastEl:null,toastTimer:null,
  toast(msg,opts={}){this.clearToast();
   const t=U.node(`<div class="toast" role="status"><span>${U.esc(msg)}</span>${opts.action?`<button class="btn sm primary">${U.esc(opts.action)}</button>`:""}</div>`);
@@ -1465,42 +1506,8 @@ async function VLibrary(root,token){document.title="Nightiex — library";
   catch(e){if(savedHost)savedHost.innerHTML='<p class="note error small">'+U.esc(e.message||"Could not load saved PDFs.")+'</p>'}
  }
  async function openSavedPdfInReader(id,button){
-  const saved=savedPdfs.find(p=>p.id===id);if(!saved||button.disabled)return;
-  const label=button.textContent;button.disabled=true;
-  try{
-   if(saved.readerBookId){
-    const existing=await Store.getBook(saved.readerBookId);
-    if(existing){App.go("#/read/"+existing.id);return}
-    saved.readerBookId=null;
-    await Store.linkSavedPdfReader(id,null);
-   }
-   button.textContent="Loading PDF…";
-   const file=await Store.getSavedPdfFile(id,saved.filename);
-   const preopened=await Extract.openFile(file);
-   try{
-    const total=preopened.pdf.numPages;
-    if(total>LIMITS.maxPagesPerBook)throw new Error("This PDF has "+total+" pages. The reader limit is "+LIMITS.maxPagesPerBook+".");
-    button.textContent="Checking text…";
-    const strategy=await Scan.probe(preopened.pdf,{});
-    const onProgress=(page,count)=>{button.textContent="Preparing reader · "+page+"/"+count};
-    const onPhase=(page,phase)=>{button.textContent=page?"Page "+page+" · "+phase:phase};
-    const opts={includeImages:true,quality:"hd",previews:true,onProgress,onPhase};
-    const result=strategy.mode==="native"
-     ?await Scan.text(file,preopened,opts)
-     :await Scan.pages([file],preopened,opts);
-    button.textContent="Saving reader link…";
-    try{await Store.linkSavedPdfReader(id,result.book.id)}
-    catch(error){await Store.deleteBook(result.book.id).catch(()=>{});throw error}
-    saved.readerBookId=result.book.id;
-    UI.toast("Reader copy ready. Your original PDF remains unchanged.");
-    App.go("#/read/"+result.book.id);
-   }finally{
-    try{await preopened.pdf.destroy()}catch(e){}
-   }
-  }catch(error){
-   UI.toast(error.message||"Could not open this PDF in the reader.");
-   button.disabled=false;button.textContent=label;
-  }
+  const saved=savedPdfs.find(p=>p.id===id);
+  return openSavedPdfRecord(saved,button,()=>renderSavedPdfs());
  }
  const saveView=()=>{try{localStorage.setItem(viewKey,JSON.stringify(view))}catch(e){}};
  const texts=()=>books.filter(b=>b.kind==="text"),comics=()=>books.filter(b=>b.kind==="comic");
@@ -1641,8 +1648,21 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
   <button class="dropzone" id="drop"><b>Choose files</b><small>PDF · CBZ/ZIP · images — or drop them anywhere</small></button>
   <input type="file" id="finput" accept="application/pdf,.pdf,image/*,.cbz,.zip,application/zip" multiple hidden>
   <div id="queue" style="margin-top:14px"></div>
+  <section class="card" id="originalcloud" style="margin-top:14px">
+   <div class="row" style="justify-content:space-between;align-items:flex-start;gap:12px">
+    <div style="min-width:0"><h2 style="margin:0 0 5px">Original PDFs · Cloud</h2>
+     <p class="small muted" style="margin:0">Upload the actual PDF to your Nightiex cloud account. This path does not scan, compress, convert, or replace the original file.</p></div>
+    <span class="badge">Cloud</span>
+   </div>
+   <div class="row" style="margin-top:12px;align-items:center">
+    <button class="btn primary" id="uploadoriginal" style="flex:1">Upload original PDF unchanged</button>
+    <input type="file" id="originalcloudinput" accept="application/pdf,.pdf" hidden>
+   </div>
+   <p class="small faint" style="margin:8px 0 0">Original files are stored as raw chunks in your signed-in cloud account (up to 96 MiB each). Reader pages are created separately only when you choose Read in Nightiex.</p>
+   <div id="originalcloudlist" style="margin-top:10px"><p class="small faint">Loading your cloud PDFs…</p></div>
+  </section>
   <div class="card" style="margin-top:14px">
-   <div class="slabel" style="margin-top:0">Options</div>
+   <div class="slabel" style="margin-top:0">Scan / reader-copy options</div>
    <label class="check"><input type="checkbox" id="ofig" checked>Extract figures &amp; tables from verified text pages</label>
    <label class="check"><input type="checkbox" id="oprev" checked>Keep a small page preview for verification</label>
    <div class="srow two"><span class="small muted">Image quality</span>
@@ -1652,6 +1672,49 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
   <button class="btn primary block" id="start" disabled style="margin-top:12px">Save to library</button></main>`+bottomNav("import");
  bindAppTheme(root);
  const queueEl=root.querySelector("#queue"),startBtn=root.querySelector("#start"),finput=root.querySelector("#finput");
+ const originalCloudHost=root.querySelector("#originalcloudlist"),originalCloudInput=root.querySelector("#originalcloudinput"),originalCloudButton=root.querySelector("#uploadoriginal");
+ let originalCloudPdfs=[];
+ function renderOriginalCloudPdfs(){
+  if(!originalCloudHost)return;
+  if(S.mode!=="cloud"){
+   originalCloudHost.innerHTML='<p class="note small" style="margin:0">Sign in to upload and read PDFs from your cloud account.</p>';
+   originalCloudButton.disabled=true;return;
+  }
+  originalCloudButton.disabled=false;
+  const rows=originalCloudPdfs.map(p=>'<div class="card row" style="gap:9px;align-items:center;margin:8px 0;padding:10px"><div style="min-width:0;flex:1"><b style="display:block;overflow-wrap:anywhere">'+U.esc(p.filename)+'</b><span class="small faint">'+U.bytes(p.sizeBytes)+' · '+U.rel(p.createdAt)+'</span></div><button class="btn sm primary" data-cloud-read="'+U.esc(p.id)+'">Read in Nightiex</button><a class="btn sm" href="/api/saved-pdfs/'+encodeURIComponent(p.id)+'">Download</a><button class="btn sm danger" data-cloud-delete="'+U.esc(p.id)+'">Delete</button></div>').join("");
+  originalCloudHost.innerHTML=rows||'<p class="small faint" style="margin:0">No original PDFs in your cloud account yet.</p>';
+  originalCloudHost.querySelectorAll("[data-cloud-read]").forEach(btn=>{
+   btn.onclick=()=>{const saved=originalCloudPdfs.find(p=>p.id===btn.getAttribute("data-cloud-read"));openSavedPdfRecord(saved,btn,renderOriginalCloudPdfs)};
+  });
+  originalCloudHost.querySelectorAll("[data-cloud-delete]").forEach(btn=>{
+   btn.onclick=async()=>{
+    const id=btn.getAttribute("data-cloud-delete"),saved=originalCloudPdfs.find(p=>p.id===id);
+    if(!saved||!confirm('Delete "'+saved.filename+'" from your cloud PDFs?'))return;
+    btn.disabled=true;
+    try{await Store.deleteSavedPdf(id);originalCloudPdfs=originalCloudPdfs.filter(p=>p.id!==id);renderOriginalCloudPdfs();UI.toast("Original cloud PDF deleted.")}
+    catch(error){btn.disabled=false;UI.toast(error.message||"Could not delete this PDF.")}
+   };
+  });
+ }
+ async function refreshOriginalCloudPdfs(){
+  if(S.mode!=="cloud"){renderOriginalCloudPdfs();return}
+  try{originalCloudPdfs=await Store.listSavedPdfs();renderOriginalCloudPdfs()}
+  catch(error){originalCloudHost.innerHTML='<p class="note error small">'+U.esc(error.message||"Could not load cloud PDFs.")+'</p>'}
+ }
+ originalCloudButton.onclick=()=>originalCloudInput.click();
+ originalCloudInput.onchange=async()=>{
+  const file=originalCloudInput.files&&originalCloudInput.files[0];originalCloudInput.value="";
+  if(!file)return;
+  if(S.mode!=="cloud"){UI.toast("Sign in first to upload an original PDF to cloud storage.");return}
+  const label=originalCloudButton.textContent;originalCloudButton.disabled=true;
+  try{
+   await Store.saveOriginalPdf(file,(n,total)=>{originalCloudButton.textContent="Uploading unchanged · "+n+"/"+total});
+   await refreshOriginalCloudPdfs();
+   UI.toast("Original PDF uploaded to your cloud account unchanged.");
+  }catch(error){UI.toast(error.message||"Could not upload this original PDF.")}
+  finally{originalCloudButton.disabled=false;originalCloudButton.textContent=label;renderOriginalCloudPdfs()}
+ };
+ void refreshOriginalCloudPdfs();
  root.querySelector("#drop").onclick=()=>finput.click();
  finput.onchange=()=>{addFiles(finput.files);finput.value=""};
  root.querySelector("#ofig").onchange=e=>opts.includeImages=e.target.checked;
