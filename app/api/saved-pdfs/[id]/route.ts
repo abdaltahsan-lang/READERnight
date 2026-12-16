@@ -15,7 +15,7 @@ function contentDisposition(filename: string): string {
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 
-export async function GET(_req: Request, { params }: { params: { id: string } }) {
+export async function GET(req: Request, { params }: { params: { id: string } }) {
   const user = await getCurrentUser();
   if (!user) return fail("Sign in first.", 401);
 
@@ -61,7 +61,7 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
       status: 200,
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": contentDisposition(pdf.filename),
+        "Content-Disposition": `${new URL(req.url).searchParams.get("inline") === "1" ? "inline" : "attachment"}; ${contentDisposition(pdf.filename).replace(/^attachment;\s*/, "")}`,
         "Content-Length": String(totalBytes),
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
