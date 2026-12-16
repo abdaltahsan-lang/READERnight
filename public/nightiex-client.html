@@ -384,6 +384,7 @@ const MODE_HINT={
  auto:"Detect automatically: text when the PDF has a trustworthy text layer, otherwise complete page images.",
  text:"Extract native Unicode text page by page. Pages that fail the quality check are kept as complete page images.",
  pages:"Save every page as a complete image. No text extraction, no OCR — the exact original look, ready for inversion.",
+ original:"Upload the original PDF bytes unchanged to your cloud account. No scanning, compression, or conversion.",
  comic:"Render every page to an image for the Comics shelf. Only blank gutters between panels are darkened while reading."};
 const U={
  esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))},
@@ -1460,6 +1461,7 @@ async function VLibrary(root,token){document.title="Nightiex — library";
  if(token!==S.token)return;
  const viewKey="nx.view."+ownerId();let view={tab:"text",sort:"recent"};
  try{view={...view,...JSON.parse(localStorage.getItem(viewKey)||"{}")}}catch(e){}
+ if(!["text","comic","pages","originals"].includes(view.tab))view.tab="text";
  let query="",selecting=false,selected=new Set();
  root.innerHTML=appBar("library")+`<main class="wrap page">
   <div class="row" style="justify-content:space-between;margin-bottom:4px"><h1 style="margin:0">Library</h1>
@@ -1473,7 +1475,7 @@ async function VLibrary(root,token){document.title="Nightiex — library";
   <input type="file" id="pagesinput" accept="application/pdf,.pdf" hidden>
   <input type="file" id="viewinput" accept="application/pdf,.pdf" hidden>
   <div class="toolbar>
-   <div class="seg" role="tablist"><button role="tab" id="tabtext"></button><button role="tab" id="tabcomic"></button></div>
+   <div class="seg" role="tablist" style="display:flex;flex-wrap:wrap"><button role="tab" id="tabtext"></button><button role="tab" id="tabcomic"></button><button role="tab" id="tabpages"></button><button role="tab" id="taboriginals"></button></div>
    <input class="input" id="libsearch" type="search" placeholder="Search titles…  ( / )" autocomplete="off">
    <select class="input" id="libsort"><option value="recent">Recent</option><option value="title">Title A–Z</option><option value="progress">Progress</option></select>
    <button class="btn sm ghost" id="selbtn">Select</button></div>
@@ -1522,8 +1524,11 @@ async function VLibrary(root,token){document.title="Nightiex — library";
   mergeCloudPdfsIntoLibrary();
  }
  const saveView=()=>{try{localStorage.setItem(viewKey,JSON.stringify(view))}catch(e){}};
- const texts=()=>books.filter(b=>b.kind==="text"),comics=()=>books.filter(b=>b.kind==="comic");
- const shown=()=>{let l=(view.tab==="text"?texts():comics()).slice();
+ const texts=()=>books.filter(b=>!b.isOriginalPdf&&b.kind==="text"&&readScanSummary(b.id)?.mode!=="pages");
+ const comics=()=>books.filter(b=>!b.isOriginalPdf&&b.kind==="comic");
+ const pages=()=>books.filter(b=>!b.isOriginalPdf&&b.kind==="text"&&readScanSummary(b.id)?.mode==="pages");
+ const originals=()=>books.filter(b=>b.isOriginalPdf);
+ const shown=()=>{let l=({text:texts,comic:comics,pages,originals}[view.tab]||texts)().slice();
   if(query)l=l.filter(b=>b.title.toLowerCase().includes(query));
   if(view.sort==="title")l.sort((a,b)=>U.natSort(a.title,b.title));
   else if(view.sort==="progress")l.sort((a,b)=>pctOf(b)-pctOf(a));return l};
@@ -1550,20 +1555,24 @@ async function VLibrary(root,token){document.title="Nightiex — library";
   coverUrlFor(b).then(u=>{if(u&&el.isConnected)el.innerHTML=`<img src="${u}" alt="" loading="lazy">`})}),{rootMargin:"300px"});
  App.onCleanup(()=>coverObs.disconnect());
  function renderShelf(){
-  root.querySelector("#tabtext").textContent=`Books (${texts().length})`;
+  root.querySelector("#tabtext").textContent=`Text (${texts().length})`;
   root.querySelector("#tabcomic").textContent=`Comics (${comics().length})`;
+  root.querySelector("#tabpages").textContent=`Pages (${pages().length})`;
+  root.querySelector("#taboriginals").textContent=`Original PDFs (${originals().length})`;
   root.querySelector("#tabtext").setAttribute("aria-selected",view.tab==="text");
   root.querySelector("#tabcomic").setAttribute("aria-selected",view.tab==="comic");
+  root.querySelector("#tabpages").setAttribute("aria-selected",view.tab==="pages");
+  root.querySelector("#taboriginals").setAttribute("aria-selected",view.tab==="originals");
   root.querySelector("#libsub").textContent=books.length
    ?`${books.length} ${books.length===1?"item":"items"} · cloud originals appear alongside your books.`
    :"Import a book or upload an unchanged original PDF.";
   const list=shown();
-  if(!list.length){shelf.innerHTML=`<div class="empty"><b>${query?"No matches":view.tab==="text"?"No books yet":"No comics yet"}</b>
-   <span class="small">${query?"Try a different search.":"Import a file, or start with the samples."}</span>
-   <div class="row"><a class="btn primary" href="#/import">Import files</a><button class="btn" id="addsamples">Add sample books</button></div></div>`;
+  if(!list.length){shelf.innerHTML=`<div class="empty"><b>${query?"No matches":view.tab==="text"?"No text books yet":view.tab==="comic"?"No comics yet":view.tab==="pages"?"No pages books yet":"No original PDFs yet"}</b>
+   <span class="small">${query?"Try a different search.":"Import files to add items here."}</span>
+   <div class="row"><a class="btn primary" href="#/import">Import files</a>${view.tab==="text"?'<button class="btn" id="addsamples">Add sample books</button>':""}</div></div>`;
    const sb=shelf.querySelector("#addsamples");
    if(sb)sb.onclick=async()=>{sb.disabled=true;sb.innerHTML='<span class="spin"></span> Adding…';
-    try{await Samples.seed();books=await Store.listBooks();renderHero();renderShelf();UI.toast("Sample books added.")}
+    try{await Samples.seed();libraryBooks=await Store.listBooks();mergeCloudPdfsIntoLibrary();renderHero();renderShelf();UI.toast("Sample books added.")}
     catch(e){UI.toast(e.message||"Could not add samples.");sb.disabled=false;sb.textContent="Add sample books"}};
    return}
   shelf.innerHTML=`<div class="grid">`+list.map(b=>{const sum=readScanSummary(b.id);
@@ -1650,6 +1659,8 @@ async function VLibrary(root,token){document.title="Nightiex — library";
      books=await Store.listBooks();renderHero();renderShelf();UI.toast("Restored.")}})}}}
  root.querySelector("#tabtext").onclick=()=>{view.tab="text";saveView();renderShelf()};
  root.querySelector("#tabcomic").onclick=()=>{view.tab="comic";saveView();renderShelf()};
+ root.querySelector("#tabpages").onclick=()=>{view.tab="pages";saveView();renderShelf()};
+ root.querySelector("#taboriginals").onclick=()=>{view.tab="originals";saveView();renderShelf()};
  sortEl.onchange=()=>{view.sort=sortEl.value;saveView();renderShelf()};
  searchEl.oninput=()=>{query=searchEl.value.trim().toLowerCase();renderShelf()};
  root.querySelector("#selbtn").onclick=()=>{selecting=!selecting;selected.clear();renderShelf();renderSelbar()};
@@ -1667,22 +1678,10 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
  const opts={includeImages:true,quality:"hd",previews:true};
  root.innerHTML=appBar("import")+`<main class="wrap page" style="max-width:760px">
   <h1>Import to your library</h1>
-  <p class="small muted">Scanning stores page data separately. To keep the unchanged source file, use “Save original PDF unchanged” from the library or PDF viewer.</p>
-  <button class="dropzone" id="drop"><b>Choose files</b><small>PDF · CBZ/ZIP · images — or drop them anywhere</small></button>
+  <p class="small muted">Add multiple files together. Choose <b>Original PDF</b> on any PDF to store its exact bytes in your cloud library without scanning or conversion.</p>
+  <button class="dropzone" id="drop"><b>Choose files or drop them here</b><small>Multiple PDFs · CBZ/ZIP archives · images</small></button>
   <input type="file" id="finput" accept="application/pdf,.pdf,image/*,.cbz,.zip,application/zip" multiple hidden>
   <div id="queue" style="margin-top:14px"></div>
-  <section class="card" id="originalcloud" style="margin-top:14px">
-   <div class="row" style="justify-content:space-between;align-items:flex-start;gap:12px">
-    <div style="min-width:0"><h2 style="margin:0 0 5px">Keep original PDF in Cloud</h2>
-     <p class="small muted" style="margin:0">Upload the actual PDF bytes unchanged. No scanning, compression, conversion, or replacement of the original.</p></div>
-    <span class="badge">Cloud</span>
-   </div>
-   <div class="row" style="margin-top:12px;align-items:center">
-    <button class="btn primary" id="uploadoriginal" style="flex:1">Upload original PDF unchanged</button>
-    <input type="file" id="originalcloudinput" accept="application/pdf,.pdf" hidden>
-   </div>
-   <p class="small faint" style="margin:8px 0 0">Your uploaded PDFs appear directly in Library alongside your books. Open any card to read it.</p>
-  </section>
   <div class="card" style="margin-top:14px">
    <div class="slabel" style="margin-top:0">Scan / reader-copy options</div>
    <label class="check"><input type="checkbox" id="ofig" checked>Extract figures &amp; tables from verified text pages</label>
@@ -1708,8 +1707,15 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
   }catch(error){UI.toast(error.message||"Could not upload this original PDF.")}
   finally{originalCloudButton.disabled=false;originalCloudButton.textContent=label}
  };
- root.querySelector("#drop").onclick=()=>finput.click();
+ const dropZone=root.querySelector("#drop");
+ dropZone.onclick=()=>finput.click();
  finput.onchange=()=>{addFiles(finput.files);finput.value=""};
+ dropZone.addEventListener("dragover",e=>{e.preventDefault();dropZone.classList.add("dragover")});
+ dropZone.addEventListener("dragleave",()=>dropZone.classList.remove("dragover"));
+ dropZone.addEventListener("drop",e=>{
+  e.preventDefault();dropZone.classList.remove("dragover");
+  if(e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files.length)addFiles(e.dataTransfer.files);
+ });
  root.querySelector("#ofig").onchange=e=>opts.includeImages=e.target.checked;
  root.querySelector("#oprev").onchange=e=>opts.previews=e.target.checked;
  root.querySelector("#oq").onchange=e=>opts.quality=e.target.value;
@@ -1731,11 +1737,11 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
    <p class="small faint" style="margin:0 0 6px">${U.esc(compositionText(s)||"no pages")}${s.failed&&s.failedPages&&s.failedPages.length?` · failed: ${s.failedPages.join(", ")}`:""}</p>`}
  function rowHtml(it){
   const st=it.status==="scanning"?(it.phase||(it.page?`Scanning page ${it.page} of ${it.total}`:"Starting…"))
-   :{queued:"Queued",done:`Saved · ${it.total||it.page} pages`,failed:"Failed",cancelled:"Cancelled"}[it.status];
+   :{queued:"Queued",done:it.kind==="original"?"Saved unchanged · Cloud":`Saved · ${it.total||it.page} pages`,failed:"Failed",cancelled:"Cancelled"}[it.status];
   const edit=["queued","failed","cancelled"].includes(it.status);
   const pdf=it.files.length===1&&ComicSrc.isPdf(it.files[0]);
   const canRetry=it.status==="done"&&it.bookId;
-  const modes=pdf?[["auto","Auto"],["text","Text"],["pages","Pages"],["comic","Comic"]]:[["pages","Pages"],["comic","Comic"]];
+  const modes=pdf?[["auto","Auto"],["text","Text"],["pages","Pages"],["original","Original PDF"],["comic","Comic"]]:[["pages","Pages"],["comic","Comic"]];
   return`<div class="queue-item" data-q="${it.id}"><div class="qhead"><div class="qname">${U.esc(it.label)}
    <div class="meta" style="margin-top:4px"><span>${it.files.length>1?it.files.length+" images":/\.(cbz|zip)$/i.test(it.files[0].name)?"CBZ":"PDF"}</span>
    <span class="status ${it.status}">${U.esc(st)}</span>${it.decided?`<span class="faint">· ${U.esc(it.decided)}</span>`:""}</div></div>
@@ -1793,7 +1799,7 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
    UI.toast(r.failed.length?`${r.failed.length} page(s) still failed.`:"Failed pages recovered.");
   }catch(e){patch(id,{status:"done",phase:undefined,error:e.message||"Retry failed."})}
   finally{running=false;if(token===S.token)render()}}
- startBtn.onclick=async()=>{if(running)return;running=true;render();let saved=false;
+ startBtn.onclick=async()=>{if(running)return;running=true;render();let saved=false,originalSaved=false;
   for(const it of items.filter(i=>["queued","failed","cancelled"].includes(i.status))){
    if(token!==S.token)break;
    it.abort={aborted:false};it.error=undefined;it.decided=undefined;it.phase=undefined;it.summary=undefined;
@@ -1801,6 +1807,15 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
    try{
     let preopened=null,kind=it.kind;
     const isPdf=it.files.length===1&&ComicSrc.isPdf(it.files[0]);
+    if(kind==="original"){
+     if(!isPdf)throw new Error("Original PDF mode is only available for PDF files.");
+     if(S.mode!=="cloud")throw new Error("Sign in to upload an unchanged original PDF to your cloud library.");
+     patch(it.id,{phase:"Uploading original bytes to cloud…",work:1,done:0,total:1});
+     const record=await Store.saveOriginalPdf(it.files[0],(n,total)=>patch(it.id,{phase:"Uploading unchanged · "+n+"/"+total,work:total,done:n,total}));
+     patch(it.id,{status:"done",phase:undefined,total:0,work:0,cloudPdfId:record.id,decided:"original stored unchanged in cloud"});
+     originalSaved=true;
+     continue;
+    }
     if(isPdf){preopened=await Extract.openFile(it.files[0]);
      patch(it.id,{total:preopened.pdf.numPages,work:preopened.pdf.numPages});
      if(kind==="auto"){patch(it.id,{phase:"Checking the text layer…"});
@@ -1822,7 +1837,8 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
     patch(it.id,{status:cancelled?"cancelled":"failed",phase:undefined,
      error:cancelled?undefined:(err.name==="PasswordException"||err.name==="InvalidPDFException"?Extract.pdfError(err):err.message||"Could not process this file.")})}}
   running=false;if(token===S.token)render();
-  if(saved)UI.toast("Pages saved to your library.")};
+  if(saved)UI.toast("Pages saved to your library.");
+  if(originalSaved)UI.toast("Original PDFs uploaded unchanged and added to your Library.")};
  if(prefiles&&prefiles.length)addFiles(prefiles);else render()}
 async function VViewer(file){
  const el=U.node(`<div class="viewer" role="dialog" aria-modal="true" aria-label="Read a PDF">
