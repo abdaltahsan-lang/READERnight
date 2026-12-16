@@ -1,0 +1,27 @@
+name: Temporary source ZIP export
+on:
+  push:
+    branches:
+      - temp/source-export-20261217
+permissions:
+  contents: read
+jobs:
+  export-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact branch source
+        uses: actions/checkout@v4
+        with:
+          ref: temp/source-export-20261217
+          fetch-depth: 1
+      - name: Package tracked project files
+        run: |
+          mkdir -p dist
+          git archive --format=zip --output=dist/Nightiex-Reader-source.zip HEAD
+      - name: Upload source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightiex-reader-source
+          path: dist/Nightiex-Reader-source.zip
+          if-no-files-found: error
+          retention-days: 1
