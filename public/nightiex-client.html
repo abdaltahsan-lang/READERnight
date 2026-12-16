@@ -1693,29 +1693,9 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
   <button class="btn primary block" id="start" disabled style="margin-top:12px">Save to library</button></main>`+bottomNav("import");
  bindAppTheme(root);
  const queueEl=root.querySelector("#queue"),startBtn=root.querySelector("#start"),finput=root.querySelector("#finput");
- const originalCloudInput=root.querySelector("#originalcloudinput"),originalCloudButton=root.querySelector("#uploadoriginal");
- originalCloudButton.disabled=S.mode!=="cloud";
- originalCloudButton.onclick=()=>originalCloudInput.click();
- originalCloudInput.onchange=async()=>{
-  const file=originalCloudInput.files&&originalCloudInput.files[0];originalCloudInput.value="";
-  if(!file)return;
-  if(S.mode!=="cloud"){UI.toast("Sign in first to upload an original PDF to cloud storage.");return}
-  const label=originalCloudButton.textContent;originalCloudButton.disabled=true;
-  try{
-   await Store.saveOriginalPdf(file,(n,total)=>{originalCloudButton.textContent="Uploading unchanged · "+n+"/"+total});
-   UI.toast("Original PDF uploaded unchanged. It is now in your Library.");
-  }catch(error){UI.toast(error.message||"Could not upload this original PDF.")}
-  finally{originalCloudButton.disabled=false;originalCloudButton.textContent=label}
- };
  const dropZone=root.querySelector("#drop");
  dropZone.onclick=()=>finput.click();
  finput.onchange=()=>{addFiles(finput.files);finput.value=""};
- dropZone.addEventListener("dragover",e=>{e.preventDefault();dropZone.classList.add("dragover")});
- dropZone.addEventListener("dragleave",()=>dropZone.classList.remove("dragover"));
- dropZone.addEventListener("drop",e=>{
-  e.preventDefault();dropZone.classList.remove("dragover");
-  if(e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files.length)addFiles(e.dataTransfer.files);
- });
  root.querySelector("#ofig").onchange=e=>opts.includeImages=e.target.checked;
  root.querySelector("#oprev").onchange=e=>opts.previews=e.target.checked;
  root.querySelector("#oq").onchange=e=>opts.quality=e.target.value;
@@ -2760,7 +2740,7 @@ const App={
    if(DB.memory)setTimeout(()=>UI.toast("Private mode: this session will not persist.",{duration:6000}),800);
    window.addEventListener("hashchange",()=>this.render());
    let depth=0,veil=null;
-   const show=()=>{if(veil)return;veil=U.node(`<div class="dropveil"><b>Drop to import</b><span class="muted">PDF · CBZ/ZIP · images</span></div>`);
+   const show=()=>{if(veil)return;veil=U.node(`<div class="dropveil"><b>Drop multiple files to import</b><span class="muted">PDF · CBZ/ZIP · images</span></div>`);
     document.getElementById("overlays").appendChild(veil)};
    const hide=()=>{if(veil){veil.remove();veil=null}depth=0};
    window.addEventListener("dragenter",e=>{if(!(S.user||S.profile))return;
