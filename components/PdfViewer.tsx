@@ -73,10 +73,12 @@ export default function PdfViewer({
   file,
   onClose,
   onScan,
+  onSavePdf,
 }: {
   file: File;
   onClose: () => void;
   onScan: (file: File) => void;
+  onSavePdf: (file: File) => void;
 }) {
   const [pdf, setPdf] = useState<PdfDocument | null>(null);
   const [error, setError] = useState("");
@@ -114,14 +116,16 @@ export default function PdfViewer({
           ×
         </button>
         <span className="title">{file.name}</span>
+        <button className="btn" onClick={() => onSavePdf(file)}>
+          Save original PDF
+        </button>
         <button className="btn labelled" onClick={() => onScan(file)}>
-          Scan and save
+          Scan as book
         </button>
       </div>
 
       <p className="small muted" style={{ padding: "8px 14px 0", margin: 0 }}>
-        {pageCount ? `${pageCount} pages. ` : ""}This PDF is read in your browser only. It is not
-        saved to your library or account.
+        {pageCount ? `${pageCount} pages. ` : ""}Choose Save original PDF to keep the exact file, or Scan as book to extract text.
       </p>
 
       {error ? (

@@ -40,8 +40,8 @@ export default async function LandingPage() {
           <section className="hero">
             <h1>Read in the dark. Keep the words, not the file.</h1>
             <p className="muted" style={{ maxWidth: 520 }}>
-              Nightiex turns a PDF into clean, reflowed text or a dark comic. Your library keeps the
-              scanned text and the page images. The PDF itself is never uploaded or stored.
+              Nightiex lets you save original PDFs unchanged, extract their text into reflowable books,
+              or read comics. Original PDF files remain downloadable from your private library.
             </p>
             <div className="row" style={{ marginTop: 18, flexWrap: "wrap" }}>
               <Link className="btn primary" href={user ? "/home" : "/login"}>
@@ -52,8 +52,7 @@ export default async function LandingPage() {
               </Link>
             </div>
             <p className="small muted" style={{ marginTop: 14 }}>
-              Works with text-based PDFs. Scanned pages that are only images have no text to
-              extract, so scan them as a comic instead.
+              Keep the original PDF exactly as it is, or create a separate reflowable text book or comic.
             </p>
           </section>
 

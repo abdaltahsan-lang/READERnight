@@ -188,8 +188,7 @@ function fontCss(name: string): string {
     Serif: "serif",
     Sans: "sans-serif",
     Monospace: "monospace",
-    Bangla: "sans-serif",
-  };
+};
   const family =
     name === "Merriweather" ||
     [
@@ -216,16 +215,6 @@ function fontCss(name: string): string {
             "IBM Plex Mono",
           ].includes(name)
         ? "Monospace"
-        : [
-              "Noto Sans Bengali",
-              "Noto Serif Bengali",
-              "Hind Siliguri",
-              "Anek Bangla",
-              "Tiro Bangla",
-              "Baloo Da 2",
-              "Mina",
-            ].includes(name)
-          ? "Bangla"
-          : "Sans";
+        : "Sans";
   return `'${name}',${groups[family]}`;
 }

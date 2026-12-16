@@ -7,6 +7,7 @@ import Link from "next/link";
 import BottomNav from "@/components/BottomNav";
 import ScanSheet from "@/components/ScanSheet";
 import type { Book } from "@/lib/types";
+import type { SavedPdf } from "@/lib/saved-pdf";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
 
@@ -29,6 +30,12 @@ function percent(book: Book): number {
   return Math.max(0, Math.min(100, Math.round((book.position.p / book.pageCount) * 100)));
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export default function HomeClient({
   initialBooks,
   username,
@@ -49,20 +56,31 @@ export default function HomeClient({
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [message, setMessage] = useState("");
+  const [pdfNotice, setPdfNotice] = useState("");
+  const [savedPdfs, setSavedPdfs] = useState<SavedPdf[]>([]);
   const [viewFile, setViewFile] = useState<File | null>(null);
   const [scanFile, setScanFile] = useState<File | null>(null);
+  const [scanMode, setScanMode] = useState<"pdf" | "text">("pdf");
   const viewInput = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
-    try {
-      const res = await fetch("/api/books", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = (await res.json()) as { books?: Book[] };
+    const [booksResult, pdfsResult] = await Promise.allSettled([
+      fetch("/api/books", { cache: "no-store" }),
+      fetch("/api/saved-pdfs", { cache: "no-store" }),
+    ]);
+    if (booksResult.status === "fulfilled" && booksResult.value.ok) {
+      const data = (await booksResult.value.json()) as { books?: Book[] };
       if (Array.isArray(data.books)) setBooks(data.books);
-    } catch {
-      // Keep the current list.
+    }
+    if (pdfsResult.status === "fulfilled" && pdfsResult.value.ok) {
+      const data = (await pdfsResult.value.json()) as { pdfs?: SavedPdf[] };
+      if (Array.isArray(data.pdfs)) setSavedPdfs(data.pdfs);
     }
   }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
 
   useEffect(() => {
     if (openScan) {
@@ -99,6 +117,18 @@ export default function HomeClient({
       setMessage("Could not rename this book.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function removeSavedPdf(pdf: SavedPdf) {
+    if (!window.confirm(`Delete "${pdf.filename}" from your saved PDFs?`)) return;
+    try {
+      const res = await fetch(`/api/saved-pdfs/${pdf.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("delete");
+      setSavedPdfs((list) => list.filter((item) => item.id !== pdf.id));
+      setPdfNotice("");
+    } catch {
+      setPdfNotice("Could not delete this PDF.");
     }
   }
 
@@ -148,13 +178,15 @@ export default function HomeClient({
         <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
           <h1 style={{ margin: 0 }}>Library</h1>
           <button className="btn primary" onClick={() => setScan(true)}>
-            Scan PDFs
+            Add PDFs
           </button>
         </div>
         <p className="small muted" style={{ marginTop: 0 }}>
           {books.length
-            ? `${books.length} ${books.length === 1 ? "item" : "items"} saved. The PDFs themselves are not stored.`
-            : "Scan a PDF to start. Only the scanned text and page images are saved."}
+            ? `${books.length} ${books.length === 1 ? "item" : "items"} in your scanned library, plus ${savedPdfs.length} original PDF${savedPdfs.length === 1 ? "" : "s"}.`
+            : savedPdfs.length
+              ? `${savedPdfs.length} original PDF${savedPdfs.length === 1 ? "" : "s"} saved. Add another PDF to scan or store unchanged.`
+              : "Save original PDFs unchanged, or scan them into adjustable text and comics."}
         </p>
 
         {warning ? (
@@ -178,8 +210,40 @@ export default function HomeClient({
           Open a PDF to read
         </button>
         <p className="small muted" style={{ marginTop: 6 }}>
-          Reads the PDF in your browser only. Nothing is saved.
+          Open a PDF to read it, save the original file unchanged, or scan it into a reflowable book.
         </p>
+
+        {pdfNotice ? <p className="note error small" role="alert">{pdfNotice}</p> : null}
+
+        {savedPdfs.length ? (
+          <section className="stack" style={{ marginTop: 22 }}>
+            <h2>Saved original PDFs</h2>
+            {savedPdfs.map((pdf) => (
+              <div className="bookrow" key={pdf.id}>
+                <div className="card" style={{ paddingRight: 12 }}>
+                  <h3>{pdf.filename}</h3>
+                  <div className="meta">
+                    <span>Original PDF</span>
+                    <span>·</span>
+                    <span>{formatBytes(pdf.sizeBytes)}</span>
+                    <span>·</span>
+                    <span>{when(pdf.createdAt)}</span>
+                  </div>
+                </div>
+                <a className="btn primary" href={`/api/saved-pdfs/${pdf.id}`}>
+                  Download
+                </a>
+                <button
+                  className="btn icon"
+                  aria-label={`Delete ${pdf.filename}`}
+                  onClick={() => void removeSavedPdf(pdf)}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </section>
+        ) : null}
 
         {continueBook ? (
           <Link
@@ -311,11 +375,13 @@ export default function HomeClient({
 
       {scan ? (
         <ScanSheet
-          key={scanFile?.name ?? "empty"}
+          key={`${scanFile?.name ?? "empty"}:${scanMode}`}
           initialFiles={scanFile ? [scanFile] : undefined}
+          initialMode={scanFile ? scanMode : undefined}
           onClose={() => {
             setScan(false);
             setScanFile(null);
+            setScanMode("pdf");
           }}
           onSaved={() => {
             void refresh();
@@ -330,6 +396,13 @@ export default function HomeClient({
           onScan={(file) => {
             setViewFile(null);
             setScanFile(file);
+            setScanMode("text");
+            setScan(true);
+          }}
+          onSavePdf={(file) => {
+            setViewFile(null);
+            setScanFile(file);
+            setScanMode("pdf");
             setScan(true);
           }}
         />

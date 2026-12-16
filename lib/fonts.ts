@@ -50,12 +50,7 @@ export const FONT_GROUPS: Array<[string, string, string[]]> = [
     "monospace",
     ["Roboto Mono", "Courier Prime", "JetBrains Mono", "Source Code Pro", "IBM Plex Mono"],
   ],
-  [
-    "Bangla",
-    "sans-serif",
-    ["Noto Sans Bengali", "Noto Serif Bengali", "Hind Siliguri", "Anek Bangla", "Tiro Bangla", "Baloo Da 2", "Mina"],
-  ],
-  ["System", "", ["System Sans", "System Serif", "System Mono"]],
+["System", "", ["System Sans", "System Serif", "System Mono"]],
 ];
 
 const SYSTEM_FONTS: Record<string, string> = {

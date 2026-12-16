@@ -1,11 +1,8 @@
 # Nightiex
 
-Nightiex is a mobile-first dark reader for PDFs. It turns a PDF into either clean,
-reflowed **text** or a **dark comic**, and keeps the result in a private library.
-
-**A PDF is only an input.** The file is read in the browser. Only the scanned text
-and the compressed page images are saved. No PDF is uploaded, stored in the
-database, or attached to an account.
+Nightiex is a mobile-first dark reader and private library for PDFs. You can keep
+an original PDF unchanged, extract a separate reflowable text book, or import a
+comic. Original PDFs remain available as downloadable files in your account.
 
 ## What it does
 
@@ -18,10 +15,11 @@ database, or attached to an account.
   own pages and bookmarks. A failed file does not stop the others.
 - **Reading.** Continuous scroll or page-by-page swipe. Text can be paginated into
   screen-sized pages. Pages load in chunks.
-- **Persistence.** Books, reading position, bookmarks and settings live in Postgres.
+- **Original PDF storage.** Save the exact uploaded PDF bytes in the private library and download the same file later.
+- **Persistence.** Books, original PDFs, reading position, bookmarks and settings live in Postgres.
   A refresh or a new device keeps them.
-- **Read a PDF without saving.** "Open a PDF to read" shows the PDF in a canvas
-  viewer in the browser only. Nothing is stored.
+- **Read a PDF without saving.** "Open a PDF to read" opens the PDF in the browser only.
+  The viewer also offers "Save original PDF" or "Scan as book".
 - **Settings.** Font, size, weight, line height, letter and word spacing, margins,
   alignment, theme, indents, reflow, hyphen rejoin, page numbers and dimmer, with a
   live demo box. Changes are a draft until **Done**; **Cancel** discards them.
@@ -71,6 +69,7 @@ Run in this order (the `npm run migrate` script sorts by file name):
 5. `005_nx_books_user_index.sql` — index on `(user_id, updated_at)`
 6. `006_nx_assets_book_index.sql` — index on `(book_id, page_no)`
 7. `007_nx_pages_comic_index.sql` — index on `(book_id, page_no)`
+8. `008_nx_saved_pdfs.sql` — private original PDF metadata and binary chunks
 
 All migrations are additive: `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT
 EXISTS`. They never alter or delete `app_users`, `app_documents` or
@@ -92,10 +91,11 @@ cookie. `/home`, `/account` and `/read/*` require a session.
 
 ## Storage rules
 
-- Text books: `nx_pages.data` holds the raw line data per page (the same shape the
-  prototype builds). Figures go to `nx_assets`; the page data only holds their ids.
-- Comics: `nx_pages.data` holds width, height and the asset id.
-  `nx_assets.bytes` holds the WebP page.
+- Original PDFs: `nx_saved_pdfs` stores ownership and metadata; `nx_saved_pdf_chunks`
+  stores the exact PDF bytes in 3 MiB chunks. Uploads are limited to 96 MiB.
+- Text books: `nx_pages.data` holds raw line data per page. Figures go to `nx_assets`.
+- Comics: `nx_pages.data` holds width, height and the asset id; `nx_assets.bytes`
+  holds the WebP page.
 - Limits are in `lib/limits.ts`: 1000 pages per book, 150 MB stored images per user,
   900 KB per image, 4 pages per upload request, images resized to 1100 px wide at
   WebP quality 0.8.

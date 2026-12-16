@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { runScan } from "@/lib/scan/run";
+import { saveOriginalPdf } from "@/lib/scan/pdfUpload";
 import type { BookKind } from "@/lib/types";
 
 type Status = "queued" | "scanning" | "done" | "failed";
@@ -10,7 +11,7 @@ interface QueueItem {
   id: string;
   files: File[];
   label: string;
-  kind: BookKind;
+  kind: "pdf" | BookKind;
   status: Status;
   page: number;
   total: number;
@@ -27,10 +28,12 @@ export default function ScanSheet({
   onClose,
   onSaved,
   initialFiles,
+  initialMode,
 }: {
   onClose: () => void;
   onSaved: () => void;
   initialFiles?: File[];
+  initialMode?: "pdf" | "text";
 }) {
   const [items, setItems] = useState<QueueItem[]>([]);
   const [includeImages, setIncludeImages] = useState(true);
@@ -44,12 +47,12 @@ export default function ScanSheet({
   }
 
   useEffect(() => {
-    if (initialFiles?.length) addFiles(initialFiles);
-    // Only for the files handed in when the sheet opens.
+    if (initialFiles?.length) addFiles(initialFiles, initialMode ?? "pdf");
+    // Track the File object rather than the temporary array created by the parent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialFiles]);
+  }, [initialFiles?.[0], initialMode]);
 
-  function addFiles(files: FileList | File[] | null) {
+  function addFiles(files: FileList | File[] | null, pdfMode: "pdf" | "text" = "pdf") {
     if (!files || !files.length) return;
     const next: QueueItem[] = [];
     const images: File[] = [];
@@ -61,7 +64,7 @@ export default function ScanSheet({
           id: `q${counter}`,
           files: [file],
           label: file.name.replace(/\.pdf$/i, ""),
-          kind: "text",
+          kind: pdfMode,
           status: "queued",
           page: 0,
           total: 0,
@@ -111,14 +114,21 @@ export default function ScanSheet({
       patch(item.id, { status: "scanning", page: 0, error: undefined });
       let done = { page: 0, total: item.total };
       try {
-        await runScan(item.files, {
-          kind: item.kind,
-          includeImages,
-          onProgress: (page, total) => {
+        if (item.kind === "pdf") {
+          await saveOriginalPdf(item.files[0], (page, total) => {
             done = { page, total };
             patch(item.id, { page, total });
-          },
-        });
+          });
+        } else {
+          await runScan(item.files, {
+            kind: item.kind,
+            includeImages,
+            onProgress: (page, total) => {
+              done = { page, total };
+              patch(item.id, { page, total });
+            },
+          });
+        }
         patch(item.id, { status: "done", ...done });
         savedAny = true;
       } catch (error) {
@@ -142,15 +152,15 @@ export default function ScanSheet({
     <div className="scrim" onClick={(e) => e.target === e.currentTarget && !running && onClose()}>
       <div className="sheet" role="dialog" aria-modal="true" aria-label="Scan PDFs">
         <div className="sheet-head">
-          <span className="sheet-title">Scan to your library</span>
+          <span className="sheet-title">Add PDFs to your library</span>
           <button className="btn" onClick={onClose} disabled={running}>
             Close
           </button>
         </div>
 
         <p className="small muted">
-          Pick one or more PDFs. Each PDF becomes its own book. Files stay on this device; only the
-          scanned text and page images are saved.
+          Save a PDF unchanged, extract selectable text into a reflowable book, or turn it into a
+          comic. Saving as PDF preserves the original file bytes.
         </p>
 
         <input
@@ -182,15 +192,17 @@ export default function ScanSheet({
                   <div className="qname">
                     {item.label}
                     <div className="meta" style={{ marginTop: 4 }}>
-                      <span>{item.files.length > 1 ? `${item.files.length} images` : "PDF"}</span>
+                      <span>{item.kind === "pdf" ? "Original PDF" : item.files.length > 1 ? `${item.files.length} images` : isPdf(item.files[0]) ? "PDF" : "Image"}</span>
                       <span className={`status ${item.status}`}>
                         {item.status === "queued" ? "Queued" : null}
                         {item.status === "scanning"
                           ? item.total
-                            ? `Scanning ${item.page}/${item.total}`
-                            : "Scanning…"
+                            ? item.kind === "pdf"
+                              ? `Saving PDF · ${item.page}/${item.total} parts`
+                              : `Scanning ${item.page}/${item.total}`
+                            : item.kind === "pdf" ? "Preparing PDF…" : "Scanning…"
                           : null}
-                        {item.status === "done" ? `Saved · ${item.total || item.page} pages` : null}
+                        {item.status === "done" ? item.kind === "pdf" ? "Original PDF saved" : `Saved · ${item.total || item.page} pages` : null}
                         {item.status === "failed" ? "Failed" : null}
                       </span>
                     </div>
@@ -208,7 +220,16 @@ export default function ScanSheet({
                 </div>
 
                 {item.status === "queued" || item.status === "failed" ? (
-                  <div className="seg" style={{ marginTop: 10 }} role="group" aria-label="Scan as">
+                  <div className="seg" style={{ marginTop: 10 }} role="group" aria-label="Save or scan">
+                    {item.files.every(isPdf) ? (
+                      <button
+                        type="button"
+                        aria-selected={item.kind === "pdf"}
+                        onClick={() => patch(item.id, { kind: "pdf" })}
+                      >
+                        Save PDF
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       aria-selected={item.kind === "text"}
@@ -258,12 +279,12 @@ export default function ScanSheet({
           disabled={running || pending === 0}
         >
           {running
-            ? "Scanning…"
+            ? "Saving…"
             : pending
-              ? `Scan ${pending} file${pending === 1 ? "" : "s"}`
+              ? `Save ${pending} file${pending === 1 ? "" : "s"}`
               : finished
                 ? "All files saved"
-                : "Scan"}
+                : "Save"}
         </button>
       </div>
     </div>
