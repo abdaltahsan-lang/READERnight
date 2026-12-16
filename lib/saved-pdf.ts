@@ -6,6 +6,7 @@ export interface SavedPdf {
   filename: string;
   sizeBytes: number;
   createdAt: string;
+  readerBookId?: string | null;
 }
 
 export function savedPdfChunkCount(sizeBytes: number): number {
