@@ -1842,14 +1842,11 @@ async function VViewer(file){
  document.addEventListener("keydown",escFn);App.onCleanup(close);
  el.querySelector("[data-x]").onclick=close;
  const originalBtn=el.querySelector("[data-saveoriginal]");
- originalBtn.onclick=async()=>{const label=originalBtn.textContent;originalBtn.disabled=true;
-  try{await Store.saveOriginalPdf(file,(n,total)=>{originalBtn.textContent="Saving original · "+n+"/"+total});originalBtn.textContent="Saved unchanged";UI.toast("Original PDF saved unchanged.")}
-  catch(e){originalBtn.textContent=label;UI.toast(e.message||"Could not save the original PDF.")}
-  finally{originalBtn.disabled=false}};
+ originalBtn.onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="original";App.go("#/import")};
  el.querySelector("[data-scan]").onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="auto";App.go("#/import")};
  el.querySelector("[data-savepages]").onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="pages";App.go("#/import")};
  try{const o=await Extract.openFile(file);pdf=o.pdf;if(dead)return;
-  el.querySelector("[data-info]").textContent=`${pdf.numPages} pages · “Save pages” stores every page as an image without scanning. “Save original PDF unchanged” stores the actual source file.`;
+  el.querySelector("[data-info]").textContent=`${pdf.numPages} pages · “Save pages” stores every page as an image without scanning. “Save original PDF unchanged” sends the exact source bytes through the shared Import queue.`;
   body.innerHTML="";
   for(let n=1;n<=pdf.numPages;n++){
    const wrap=U.node(`<div class="vpage" style="aspect-ratio:2/3"><canvas aria-label="PDF page ${n}"></canvas></div>`);
