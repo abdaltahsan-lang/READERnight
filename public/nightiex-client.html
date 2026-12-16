@@ -648,6 +648,18 @@ const Store={
   return(await this.listBooks()).reduce((n,b)=>n+(b.bytes||0),0)},
 
  async listSavedPdfs(){if(S.mode!=="cloud")return[];const d=await api("/api/saved-pdfs");return d.pdfs||[]},
+ async getSavedPdfFile(id,filename){
+  if(S.mode!=="cloud")throw new Error("Sign in to open saved PDFs.");
+  const res=await fetch("/api/saved-pdfs/"+encodeURIComponent(id),{cache:"no-store"});
+  if(!res.ok){let data={};try{data=await res.json()}catch(e){}
+   throw new Error(data.error||("Could not download this PDF ("+res.status+")."))}
+  const blob=await res.blob();
+  if(!blob.size||blob.type&&blob.type!=="application/pdf")throw new Error("The saved file is not a readable PDF.");
+  return new File([blob],filename||"document.pdf",{type:"application/pdf"});
+ },
+ async linkSavedPdfReader(id,readerBookId){
+  return api("/api/saved-pdfs/"+encodeURIComponent(id),{method:"PATCH",body:JSON.stringify({readerBookId})});
+ },
  async saveOriginalPdf(file,onProgress=()=>{}){
   if(S.mode!=="cloud")throw new Error("Sign in to save an original PDF to your account.");
   if(!file||(!/\.pdf$/i.test(file.name)&&file.type!=="application/pdf"))throw new Error("Choose a PDF file.");
@@ -1436,8 +1448,9 @@ async function VLibrary(root,token){document.title="Nightiex — library";
  function renderSavedPdfs(){
   if(!savedHost)return;
   if(S.mode!=="cloud"){savedHost.innerHTML='<p class="small faint" style="margin:12px 0">Sign in to save and download original PDFs from your account.</p>';return}
-  const rows=savedPdfs.map(p=>'<div class="card row" style="gap:10px;align-items:center;margin:8px 0"><div style="min-width:0;flex:1"><b style="display:block;overflow-wrap:anywhere">'+U.esc(p.filename)+'</b><span class="small faint">'+U.bytes(p.sizeBytes)+' · '+U.rel(p.createdAt)+'</span></div><a class="btn sm primary" href="/api/saved-pdfs/'+encodeURIComponent(p.id)+'">Download</a><button class="btn sm danger" data-del-original="'+U.esc(p.id)+'">Delete</button></div>').join("");
+  const rows=savedPdfs.map(p=>'<div class="card row" style="gap:10px;align-items:center;margin:8px 0"><div style="min-width:0;flex:1"><b style="display:block;overflow-wrap:anywhere">'+U.esc(p.filename)+'</b><span class="small faint">'+U.bytes(p.sizeBytes)+' · '+U.rel(p.createdAt)+'</span></div><button class="btn sm primary" data-read-original="'+U.esc(p.id)+'">Read in Nightiex</button><a class="btn sm" href="/api/saved-pdfs/'+encodeURIComponent(p.id)+'">Download</a><button class="btn sm danger" data-del-original="'+U.esc(p.id)+'">Delete</button></div>').join("");
   savedHost.innerHTML='<section class="stack" style="margin-top:18px"><h2>Saved original PDFs</h2>'+(rows||'<p class="small faint">No original PDFs saved yet.</p>')+'</section>';
+  savedHost.querySelectorAll("[data-read-original]").forEach(btn=>btn.onclick=()=>openSavedPdfInReader(btn.getAttribute("data-read-original"),btn));
   savedHost.querySelectorAll("[data-del-original]").forEach(btn=>btn.onclick=async()=>{
    const id=btn.getAttribute("data-del-original"),pdf=savedPdfs.find(p=>p.id===id);
    if(!pdf||!confirm('Delete "'+pdf.filename+'" from saved original PDFs?'))return;
@@ -1450,6 +1463,44 @@ async function VLibrary(root,token){document.title="Nightiex — library";
   if(S.mode!=="cloud"){renderSavedPdfs();return}
   try{savedPdfs=await Store.listSavedPdfs();renderSavedPdfs()}
   catch(e){if(savedHost)savedHost.innerHTML='<p class="note error small">'+U.esc(e.message||"Could not load saved PDFs.")+'</p>'}
+ }
+ async function openSavedPdfInReader(id,button){
+  const saved=savedPdfs.find(p=>p.id===id);if(!saved||button.disabled)return;
+  const label=button.textContent;button.disabled=true;
+  try{
+   if(saved.readerBookId){
+    const existing=await Store.getBook(saved.readerBookId);
+    if(existing){App.go("#/read/"+existing.id);return}
+    saved.readerBookId=null;
+    await Store.linkSavedPdfReader(id,null);
+   }
+   button.textContent="Loading PDF…";
+   const file=await Store.getSavedPdfFile(id,saved.filename);
+   const preopened=await Extract.openFile(file);
+   try{
+    const total=preopened.pdf.numPages;
+    if(total>LIMITS.maxPagesPerBook)throw new Error("This PDF has "+total+" pages. The reader limit is "+LIMITS.maxPagesPerBook+".");
+    button.textContent="Checking text…";
+    const strategy=await Scan.probe(preopened.pdf,{});
+    const onProgress=(page,count)=>{button.textContent="Preparing reader · "+page+"/"+count};
+    const onPhase=(page,phase)=>{button.textContent=page?"Page "+page+" · "+phase:phase};
+    const opts={includeImages:true,quality:"hd",previews:true,onProgress,onPhase};
+    const result=strategy.mode==="native"
+     ?await Scan.text(file,preopened,opts)
+     :await Scan.pages([file],preopened,opts);
+    button.textContent="Saving reader link…";
+    try{await Store.linkSavedPdfReader(id,result.book.id)}
+    catch(error){await Store.deleteBook(result.book.id).catch(()=>{});throw error}
+    saved.readerBookId=result.book.id;
+    UI.toast("Reader copy ready. Your original PDF remains unchanged.");
+    App.go("#/read/"+result.book.id);
+   }finally{
+    try{await preopened.pdf.destroy()}catch(e){}
+   }
+  }catch(error){
+   UI.toast(error.message||"Could not open this PDF in the reader.");
+   button.disabled=false;button.textContent=label;
+  }
  }
  const saveView=()=>{try{localStorage.setItem(viewKey,JSON.stringify(view))}catch(e){}};
  const texts=()=>books.filter(b=>b.kind==="text"),comics=()=>books.filter(b=>b.kind==="comic");
