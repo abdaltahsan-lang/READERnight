@@ -16,6 +16,7 @@ interface SavedPdfListRow {
   filename: string;
   size_bytes: string | number;
   created_at: string;
+  reader_book_id: string | null;
 }
 
 export async function GET() {
@@ -25,7 +26,7 @@ export async function GET() {
   try {
     const sql = db();
     const rows = (await sql`
-      SELECT id, filename, size_bytes, created_at
+      SELECT id, filename, size_bytes, created_at, reader_book_id
       FROM nx_saved_pdfs
       WHERE user_id = ${user.id} AND is_complete = TRUE
       ORDER BY created_at DESC
@@ -36,6 +37,7 @@ export async function GET() {
       filename: row.filename,
       sizeBytes: Number(row.size_bytes),
       createdAt: row.created_at,
+      readerBookId: row.reader_book_id,
     }));
     return json({ pdfs });
   } catch (error) {
