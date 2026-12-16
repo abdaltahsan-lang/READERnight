@@ -1,23 +1,33 @@
 "use client";
 
-// PDF.js is loaded only when a page actually needs it, and never on the server.
+// PDF.js is loaded only when a document needs to be opened in the browser.
 
 type PdfJs = {
   GlobalWorkerOptions: { workerSrc: string };
-  getDocument: (options: Record<string, unknown>) => { promise: Promise<PdfDocument> };
+  getDocument: (options: Record<string, unknown>) => {
+    promise: Promise<PdfDocument>;
+    destroy?: () => Promise<void>;
+  };
   OPS: Record<string, number>;
 };
 
 export interface PdfDocument {
   numPages: number;
   getPage: (n: number) => Promise<PdfPage>;
+  destroy?: () => Promise<void>;
 }
 
 export interface PdfPage {
-  getViewport: (options: { scale: number }) => { width: number; height: number };
+  getViewport: (options: { scale: number; rotation?: number }) => {
+    width: number;
+    height: number;
+  };
   getTextContent: () => Promise<{ items: PdfTextItem[] }>;
   getOperatorList: () => Promise<{ fnArray: number[]; argsArray: unknown[][] }>;
-  render: (options: Record<string, unknown>) => { promise: Promise<void> };
+  render: (options: Record<string, unknown>) => {
+    promise: Promise<void>;
+    cancel?: () => void;
+  };
   commonObjs: { has: (name: string) => boolean; get: (name: string) => unknown };
   objs: { get: (name: string, cb: (value: unknown) => void) => void };
   cleanup?: () => void;
@@ -39,6 +49,9 @@ export function loadPdfJs(): Promise<PdfJs> {
       const pdfjs = ((mod as unknown as { default?: PdfJs }).default ?? mod) as unknown as PdfJs;
       pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.js";
       return pdfjs;
+    }).catch((error) => {
+      loader = null;
+      throw error;
     });
   }
   return loader;
