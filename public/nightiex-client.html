@@ -1583,6 +1583,16 @@ async function VLibrary(root,token){document.title="Nightiex — library";
   const saved=savedPdfs.find(p=>p.id===id);
   return openSavedPdfRecord(saved,button,(linked,replaced)=>{if(replaced)libraryBooks=libraryBooks.filter(book=>book.id!==replaced.id);mergeCloudPdfsIntoLibrary();renderHero();renderShelf()});
  }
+ async function openOriginalPdfDirect(id){
+  const saved=savedPdfs.find(p=>p.id===id);
+  if(!saved){UI.toast("Original PDF not found in your cloud library.");return}
+  try{
+   UI.toast("Opening original PDF…",{duration:1800});
+   const file=await Store.getSavedPdfFile(saved.id,saved.filename);
+   if(token!==S.token)return;
+   await VViewer(file,{savedOriginal:true});
+  }catch(error){UI.toast(error.message||"Could not open this original PDF.")}
+ }
  async function deleteCloudPdfEntry(book){
   const pdf=savedPdfs.find(p=>p.id===book.savedPdfId);
   if(!pdf)throw new Error("Cloud PDF not found.");
@@ -1614,7 +1624,8 @@ async function VLibrary(root,token){document.title="Nightiex — library";
      ${b.lastOpenedAt?`<span>· ${U.rel(b.lastOpenedAt)}</span>`:""}</div>
     ${sum?`<div class="meta" style="margin-top:4px"><span>${U.esc(compositionText(sum))}</span></div>`:""}
     <div class="progress" style="margin-top:10px"><i style="width:${pctOf(b)}%"></i></div></div></div>`;
-  const card=hero.querySelector("#herocard");const open=()=>App.go("#/read/"+b.id);
+  const card=hero.querySelector("#herocard");
+  const open=()=>b.isOriginalPdf?openOriginalPdfDirect(b.savedPdfId):App.go("#/read/"+b.id);
   card.onclick=open;card.onkeydown=e=>{if(e.key==="Enter")open()};
   coverUrlFor(b).then(u=>{if(u&&token===S.token){const hc=hero.querySelector("#herocover");
    if(hc)hc.innerHTML=`<img src="${u}" alt="">`}})}
@@ -1652,17 +1663,22 @@ async function VLibrary(root,token){document.title="Nightiex — library";
    ${imgCover?`<div class="cover" data-cover="${b.id}"></div>`:textCover(b.title)}
    <div class="binfo"><h3>${U.esc(b.title)}</h3>
     <div class="meta"><span>${b.isOriginalPdf?"Original PDF · Cloud":b.kind==="comic"?"Comic":sum?.mode==="pages"?"Pages":"Book"}</span><span>·</span><span>${b.isOriginalPdf&&!b.pageCount?U.bytes(b.originalSizeBytes):b.pageCount+" pages"}</span>
-     <span>·</span><span>${b.lastOpenedAt?U.rel(b.lastOpenedAt):"new"}</span></div>
+     <span>·</span><span>${b.isOriginalPdf?"Double-click to read":b.lastOpenedAt?U.rel(b.lastOpenedAt):"new"}</span></div>
     ${sum?`<div class="meta" style="margin-top:3px"><span>${U.esc(compositionText(sum))}</span></div>`:""}
     <div class="progress"><i style="width:${pctOf(b)}%"></i></div></div></div>`}).join("")+`</div>`;
   shelf.querySelectorAll("[data-cover]").forEach(el=>coverObs.observe(el));
   shelf.querySelectorAll(".bookcard").forEach(card=>{const id=card.dataset.id,b=books.find(x=>x.id===id);
+   card.title=b&&b.isOriginalPdf?"Double-click to open this PDF":"Open book";
    card.addEventListener("click",e=>{if(e.target.closest("[data-menu]"))return;
     if(selecting){toggleSel(id);return}
-    if(b&&b.isOriginalPdf){openSavedPdfInReader(b.savedPdfId);return}
+    if(b&&b.isOriginalPdf)return;
     App.go("#/read/"+id)});
+   card.addEventListener("dblclick",e=>{
+    if(selecting||!b||!b.isOriginalPdf||e.target.closest("[data-menu]"))return;
+    e.preventDefault();e.stopPropagation();openOriginalPdfDirect(b.savedPdfId);
+   });
    card.addEventListener("keydown",e=>{if(e.key==="Enter"&&!selecting){
-    if(b&&b.isOriginalPdf)openSavedPdfInReader(b.savedPdfId);else App.go("#/read/"+id)}})});
+    if(b&&b.isOriginalPdf)openOriginalPdfDirect(b.savedPdfId);else App.go("#/read/"+id)}})});
   shelf.querySelectorAll("[data-menu]").forEach(b=>b.onclick=e=>{e.stopPropagation();openManage(b.dataset.menu)});
   shelf.querySelectorAll("[data-sel]").forEach(b=>b.onclick=e=>{e.stopPropagation();toggleSel(b.dataset.sel)})}
  function toggleSel(id){selected.has(id)?selected.delete(id):selected.add(id);renderShelf();renderSelbar()}
@@ -1690,7 +1706,7 @@ async function VLibrary(root,token){document.title="Nightiex — library";
  async function openManage(id){const b=books.find(x=>x.id===id);if(!b)return;
   if(b.isOriginalPdf){
    const sh=UI.sheet({title:"Original PDF",content:U.node('<div class="stack"><p class="small muted">Stored unchanged in your cloud library.</p><b>'+U.esc(b.title)+'</b><span class="small faint">'+U.bytes(b.originalSizeBytes)+'</span><button class="btn primary block" id="mread">Read now</button><button class="btn danger block" id="mdel">Delete from Library</button></div>')});
-   sh.body.querySelector("#mread").onclick=()=>{UI.closeSheet(true);openSavedPdfInReader(b.savedPdfId)};
+   sh.body.querySelector("#mread").onclick=()=>{UI.closeSheet(true);openOriginalPdfDirect(b.savedPdfId)};
    sh.body.querySelector("#mdel").onclick=async()=>{
     if(!confirm('Delete "'+b.title+'" and its reader data from your cloud library?'))return;
     try{await deleteCloudPdfEntry(b);UI.closeSheet(true);renderHero();renderShelf();UI.toast("Original PDF deleted.")}
@@ -1889,14 +1905,14 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
   if(saved)UI.toast("Pages saved to your library.");
   if(originalSaved)UI.toast("Original PDFs uploaded unchanged and added to your Library.")};
  if(prefiles&&prefiles.length)addFiles(prefiles);else render()}
-async function VViewer(file){
+async function VViewer(file,options={}){
+ const savedOriginal=!!options.savedOriginal;
  const el=U.node(`<div class="viewer" role="dialog" aria-modal="true" aria-label="Read a PDF">
   <div class="rbar"><button class="btn icon" data-x aria-label="Close">×</button><span class="title">${U.esc(file.name)}</span>
   <button class="btn pill" data-vinv aria-pressed="false" title="Invert page colors (I)">${ICONS.invert}<span class="pill-label">Invert</span></button>
-  <button class="btn sm" data-savepages>Save pages</button>
-  <button class="btn sm primary" data-scan>Scan</button></div>
-  <p class="small muted" style="padding:calc(56px + var(--safe-t)) 14px 0;margin:0" data-info>Read in your browser only. Nothing is saved yet.</p>
-  <div class="row" style="padding:8px 14px 0"><button class="btn sm primary" data-saveoriginal>Save original PDF unchanged</button></div>
+  ${savedOriginal?"":'<button class="btn sm" data-savepages>Save pages</button><button class="btn sm primary" data-scan>Scan</button>'}</div>
+  <p class="small muted" style="padding:calc(56px + var(--safe-t)) 14px 0;margin:0" data-info>${savedOriginal?"Opening your saved original PDF directly.": "Read in your browser only. Nothing is saved yet."}</p>
+  ${savedOriginal?"":'<div class="row" style="padding:8px 14px 0"><button class="btn sm primary" data-saveoriginal>Save original PDF unchanged</button></div>'}
   <div class="vbody><p class="small muted" style="text-align:center;padding:24px">Opening…</p></div></div>`);
  document.getElementById("overlays").appendChild(el);document.body.classList.add("lock");
  const body=el.querySelector(".vbody");let pdf=null,dead=false,viv=false;const obs=[];
@@ -1910,12 +1926,16 @@ async function VViewer(file){
   document.removeEventListener("keydown",escFn);if(pdf&&pdf.destroy)pdf.destroy().catch(()=>{})};
  document.addEventListener("keydown",escFn);App.onCleanup(close);
  el.querySelector("[data-x]").onclick=close;
- const originalBtn=el.querySelector("[data-saveoriginal]");
- originalBtn.onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="original";App.go("#/import")};
- el.querySelector("[data-scan]").onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="auto";App.go("#/import")};
- el.querySelector("[data-savepages]").onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="pages";App.go("#/import")};
+ if(!savedOriginal){
+  const originalBtn=el.querySelector("[data-saveoriginal]");
+  originalBtn.onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="original";App.go("#/import")};
+  el.querySelector("[data-scan]").onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="auto";App.go("#/import")};
+  el.querySelector("[data-savepages]").onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="pages";App.go("#/import")};
+ }
  try{const o=await Extract.openFile(file);pdf=o.pdf;if(dead)return;
-  el.querySelector("[data-info]").textContent=`${pdf.numPages} pages · “Save pages” stores every page as an image without scanning. “Save original PDF unchanged” sends the exact source bytes through the shared Import queue.`;
+  el.querySelector("[data-info]").textContent=savedOriginal
+   ?`${pdf.numPages} pages · Original file opened directly from your cloud library. Scroll to read every page.`
+   :`${pdf.numPages} pages · “Save pages” stores every page as an image without scanning. “Save original PDF unchanged” sends the exact source bytes through the shared Import queue.`;
   body.innerHTML="";
   for(let n=1;n<=pdf.numPages;n++){
    const wrap=U.node(`<div class="vpage" style="aspect-ratio:2/3"><canvas aria-label="PDF page ${n}"></canvas></div>`);
