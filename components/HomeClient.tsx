@@ -57,6 +57,7 @@ export default function HomeClient({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [message, setMessage] = useState("");
   const [pdfNotice, setPdfNotice] = useState("");
+  const [openingPdf, setOpeningPdf] = useState<string | null>(null);
   const [savedPdfs, setSavedPdfs] = useState<SavedPdf[]>([]);
   const [viewFile, setViewFile] = useState<File | null>(null);
   const [scanFile, setScanFile] = useState<File | null>(null);
@@ -117,6 +118,30 @@ export default function HomeClient({
       setMessage("Could not rename this book.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function openSavedPdf(pdf: SavedPdf) {
+    if (openingPdf) return;
+    setOpeningPdf(pdf.id);
+    setPdfNotice("");
+    try {
+      const response = await fetch(`/api/saved-pdfs/${pdf.id}`, { cache: "no-store" });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `Could not load this PDF (HTTP ${response.status}).`);
+      }
+      const blob = await response.blob();
+      if (blob.size !== pdf.sizeBytes || blob.size < 5) {
+        throw new Error(`The saved PDF is incomplete: expected ${formatBytes(pdf.sizeBytes)}, received ${formatBytes(blob.size)}.`);
+      }
+      const header = await blob.slice(0, 1024).text();
+      if (!header.includes("%PDF-")) throw new Error("The saved file does not contain a valid PDF header.");
+      setViewFile(new File([blob], pdf.filename, { type: "application/pdf" }));
+    } catch (reason) {
+      setPdfNotice(reason instanceof Error ? reason.message : "Could not open this saved PDF.");
+    } finally {
+      setOpeningPdf(null);
     }
   }
 
@@ -222,14 +247,15 @@ export default function HomeClient({
               <div className="bookrow" key={pdf.id}>
                 <div
                   className="card"
-                  role="link"
+                  role="button"
                   tabIndex={0}
-                  aria-label={`Read ${pdf.filename}; double-click to open`}
-                  onDoubleClick={() => window.open(`/api/saved-pdfs/${pdf.id}?inline=1`, "_blank", "noopener,noreferrer")}
+                  aria-label={`Read ${pdf.filename}; double-click to open in Nightiex`}
+                  aria-busy={openingPdf === pdf.id}
+                  onDoubleClick={() => void openSavedPdf(pdf)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
-                      window.open(`/api/saved-pdfs/${pdf.id}?inline=1`, "_blank", "noopener,noreferrer");
+                      void openSavedPdf(pdf);
                     }
                   }}
                   style={{ paddingRight: 12, cursor: "pointer" }}
@@ -243,12 +269,12 @@ export default function HomeClient({
                     <span>·</span>
                     <span>{when(pdf.createdAt)}</span>
                     <span>·</span>
-                    <span>Double-click to read</span>
+                    <span>{openingPdf === pdf.id ? "Opening…" : "Double-click to read"}</span>
                   </div>
                 </div>
-                <a className="btn primary" href={`/api/saved-pdfs/${pdf.id}?inline=1`} target="_blank" rel="noopener noreferrer">
-                  Read
-                </a>
+                <button className="btn primary" onClick={() => void openSavedPdf(pdf)} disabled={openingPdf !== null}>
+                  {openingPdf === pdf.id ? "Opening…" : "Read"}
+                </button>
                 <a className="btn" href={`/api/saved-pdfs/${pdf.id}`}>
                   Download
                 </a>
