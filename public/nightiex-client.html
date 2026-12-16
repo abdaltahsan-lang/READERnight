@@ -685,26 +685,58 @@ const Store={
  },
  async deleteSavedPdf(id){return api("/api/saved-pdfs/"+encodeURIComponent(id),{method:"DELETE"})},
  deleteAccount:(password)=>api("/api/account",{method:"DELETE",body:JSON.stringify({password,confirm:"DELETE"})})};
+async function savedPdfReaderCopyIsComplete(book,onStatus=()=>{}){
+ const total=Math.max(0,Number(book?.pageCount)||0);
+ if(!total)return false;
+ const cacheKey="nx.pdf-reader-v2."+ownerId()+"."+book.id;
+ try{if(localStorage.getItem(cacheKey)==="ok")return true}catch(e){}
+ let seen=0;
+ for(let from=1;from<=total;from+=20){
+  const to=Math.min(total,from+19);
+  onStatus("Checking saved pages · "+to+"/"+total);
+  const rows=await Store.getPages(book.id,from,to);
+  const byNo=new Map(rows.map(row=>[row.pageNo,row.data]));
+  for(let pageNo=from;pageNo<=to;pageNo++){
+   const data=byNo.get(pageNo);
+   if(!data)return false;
+   const hasText=Array.isArray(data.lines)&&data.lines.some(line=>String(line?.t||"").trim().length>0);
+   const hasPageImage=!!data.pageImage?.assetId;
+   if(!hasText&&!hasPageImage)return false;
+   seen++;
+  }
+ }
+ if(seen!==total)return false;
+ try{localStorage.setItem(cacheKey,"ok")}catch(e){}
+ return true;
+}
 async function openSavedPdfRecord(saved,button=null,onLinked=()=>{}){
  if(!saved||!saved.id||(button&&button.disabled))return;
  const label=button?button.textContent:"";
  if(button)button.disabled=true;
  const status=value=>{if(button)button.textContent=value};
  try{
+  let replaceBook=null;
   if(saved.readerBookId){
    const existing=await Store.getBook(saved.readerBookId);
-   if(existing){App.go("#/read/"+existing.id);return}
-   saved.readerBookId=null;
-   await Store.linkSavedPdfReader(saved.id,null);
-   onLinked(saved);
+   if(existing){
+    let complete=null;
+    try{complete=await savedPdfReaderCopyIsComplete(existing,status)}catch(e){complete=null}
+    if(complete!==false){App.go("#/read/"+existing.id);return}
+    replaceBook=existing;
+    status("Repairing saved PDF pages…");
+   }else{
+    saved.readerBookId=null;
+    await Store.linkSavedPdfReader(saved.id,null);
+    onLinked(saved);
+   }
   }
-  status("Loading PDF…");
+  status("Loading original PDF…");
   const file=await Store.getSavedPdfFile(saved.id,saved.filename);
   const preopened=await Extract.openFile(file);
   try{
    const total=preopened.pdf.numPages;
    if(total>LIMITS.maxPagesPerBook)throw new Error("This PDF has "+total+" pages. The reader limit is "+LIMITS.maxPagesPerBook+".");
-   status("Checking text…");
+   status("Checking page content…");
    const strategy=await Scan.probe(preopened.pdf,{});
    const onProgress=(page,count)=>status("Preparing reader · "+page+"/"+count);
    const onPhase=(page,phase)=>status(page?"Page "+page+" · "+phase:phase);
@@ -712,12 +744,21 @@ async function openSavedPdfRecord(saved,button=null,onLinked=()=>{}){
    const result=strategy.mode==="native"
     ?await Scan.text(file,preopened,opts)
     :await Scan.pages([file],preopened,opts);
+   if(replaceBook){
+    status("Restoring bookmarks and position…");
+    if(replaceBook.position)await Store.patchBook(result.book.id,{position:replaceBook.position,lastOpenedAt:true}).catch(()=>{});
+    for(const mark of replaceBook.bookmarks||[]){
+     await Store.addBookmark(result.book.id,mark.p,mark.l,mark.s||"").catch(()=>{});
+    }
+   }
    status("Saving reader link…");
    try{await Store.linkSavedPdfReader(saved.id,result.book.id)}
    catch(error){await Store.deleteBook(result.book.id).catch(()=>{});throw error}
    saved.readerBookId=result.book.id;
-   onLinked(saved);
-   UI.toast("Reader copy ready. Your original cloud PDF remains unchanged.");
+   try{localStorage.setItem("nx.pdf-reader-v2."+ownerId()+"."+result.book.id,"ok")}catch(e){}
+   onLinked(saved,replaceBook);
+   if(replaceBook)await Store.deleteBook(replaceBook.id).catch(()=>{});
+   UI.toast(replaceBook?"Original PDF reader copy repaired. Your cloud PDF is unchanged.":"Reader copy ready. Your original cloud PDF remains unchanged.");
    App.go("#/read/"+result.book.id);
   }finally{
    try{await preopened.pdf.destroy()}catch(e){}
@@ -1047,7 +1088,9 @@ const Scan={
   const ex=await Extract.pageText(pdf,n,cache);
   const nativeText=ex.lines.map(l=>l.t).join(" ");
   const stats=QC.stat(nativeText),v=QC.verdict(nativeText);
-  const useNative=mode?mode==="native":v.ok;
+  // Validate each page independently. A mixed PDF can have selectable text on
+  // some pages and scanned/image-only pages elsewhere; never force text on all pages.
+  const useNative=v.ok;
   let data;
   if(useNative){
    const images=[];
@@ -1512,7 +1555,7 @@ async function VLibrary(root,token){document.title="Nightiex — library";
  }
  async function openSavedPdfInReader(id,button=null){
   const saved=savedPdfs.find(p=>p.id===id);
-  return openSavedPdfRecord(saved,button,()=>{mergeCloudPdfsIntoLibrary();renderHero();renderShelf()});
+  return openSavedPdfRecord(saved,button,(linked,replaced)=>{if(replaced)libraryBooks=libraryBooks.filter(book=>book.id!==replaced.id);mergeCloudPdfsIntoLibrary();renderHero();renderShelf()});
  }
  async function deleteCloudPdfEntry(book){
   const pdf=savedPdfs.find(p=>p.id===book.savedPdfId);
@@ -2148,7 +2191,7 @@ async function VReader(root,token,id){
    const rt=document.createElement("div");rt.className="rtext"+(settings.ind?" ind":"");
    if(blocks.length){const frag=document.createDocumentFragment();
     blocks.forEach((b,i)=>{const el=renderBlock(b);frag.appendChild(el);blockEls.set(i,el)});rt.appendChild(frag)}
-   else rt.innerHTML=`<p class="muted">${loadedTo?"This book has no saved text.":"Loading…"}</p>`;
+   else rt.innerHTML=`<p class="muted">${loadedTo?"No readable page content was returned. Return to Library and reopen the original PDF to rebuild its reader copy.":"Loading…"}</p>`;
    content.appendChild(rt)}
   else{document.body.classList.add("lock");
    content.innerHTML=`<div class="swipe" style="top:calc(50px + var(--safe-t))">
