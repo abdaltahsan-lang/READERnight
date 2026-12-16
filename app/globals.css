@@ -1157,7 +1157,7 @@ textarea.input {
 }
 .pdf-reader-page canvas {
   display: block;
-  max-width: min(100%, 1080px);
+  max-width: none;
   height: auto;
   background: #fff;
 }
