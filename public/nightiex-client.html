@@ -442,7 +442,7 @@ const QC={
   const longToks=toks.filter(w=>U.cp(w)>18).length;
   return{chars,bn,bnRatio:U.bnRatio(t),pua,repl,ctrl,marks,hasants,orphan,badHasant,visual,
    tokens:toks.length,longRatio:toks.length?longToks/toks.length:0}},
- verdict(text,expectBn){const s=this.stat(text),why=[];
+ verdict(text){const s=this.stat(text),why=[];
   if(s.chars<12)why.push("no text layer");
   if(s.repl>0)why.push("replacement characters");
   if(s.ctrl>0)why.push("control characters");
@@ -451,7 +451,6 @@ const QC={
   if(s.marks>4&&s.orphan/s.marks>0.02)why.push("orphaned combining marks");
   if(s.hasants>4&&s.badHasant/s.hasants>0.02)why.push("hasanta without consonant");
   if(s.tokens>=6&&s.longRatio>0.12)why.push("words merged together");
-  if(expectBn&&s.chars>40&&s.bnRatio<0.05)why.push("expected Bengali, found none");
   return{ok:why.length===0,why,stat:s}}};
 const ICONS={
  book:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5z"/><path d="M8 3v18"/></svg>',
@@ -980,28 +979,23 @@ const Scan={
  /* native-only strategy: no OCR engine is ever loaded */
  async probe(pdf,cache){
   const sample=Math.min(5,pdf.numPages);
-  let text="",bnCount=0;
+  let text="";
   for(let n=1;n<=sample;n++){const r=await Extract.pageText(pdf,n,cache);
-   const t=r.lines.map(l=>l.t).join(" "),stats=QC.stat(t);
-   if(stats.bn>=4){text=t;bnCount=stats.bn;break}
+   const t=r.lines.map(l=>l.t).join(" ");
    if(!text&&t.trim())text=t}
-  if(bnCount>=4)return{mode:"bengali",reason:"Bengali Unicode text detected; preserve pages as text"};
   if(!text.trim())return{mode:"image",reason:"no text layer"};
-  const v=QC.verdict(text,false);
+  const v=QC.verdict(text);
   if(!v.ok)return{mode:"image",reason:v.why.join("; ")};
   return{mode:"native",reason:""}},
- async buildTextPage(pdf,pdfjs,n,cache,book,opts,counts,expectBn,mode){
+ async buildTextPage(pdf,pdfjs,n,cache,book,opts,counts,mode){
   const ex=await Extract.pageText(pdf,n,cache);
   const nativeText=ex.lines.map(l=>l.t).join(" ");
-  const stats=QC.stat(nativeText),v=QC.verdict(nativeText,expectBn&&U.BN.test(nativeText));
-  const bengaliDocument=mode==="bengali";
-  const safeText=stats.chars>=12&&stats.repl===0&&stats.ctrl===0&&(!stats.chars||stats.pua/stats.chars<=.01);
-  const useNative=bengaliDocument?safeText:((mode?mode==="native":true)&&v.ok);
-  if(bengaliDocument&&!useNative)throw new Error("No reliable Unicode text layer on this page. It was not converted to an image.");
+  const stats=QC.stat(nativeText),v=QC.verdict(nativeText);
+  const useNative=mode?mode==="native":v.ok;
   let data;
   if(useNative){
    const images=[];
-   if(opts.includeImages&&!bengaliDocument){const figs=await Extract.figures(pdfjs,ex.page,ex.lines);
+   if(opts.includeImages){const figs=await Extract.figures(pdfjs,ex.page,ex.lines);
     for(let fi=0;fi<figs.length;fi++){const f=figs[fi],blob=await this.prepareFigure(f.dataUrl);if(!blob)continue;
      const aid=await Store.putAsset(book.id,n,blob,`figure-${fi}`);images.push({assetId:aid,a:f.a,w:f.w,h:f.h})}}
    data={lines:ex.lines,src:"native",qc:{ok:v.ok,why:v.why,stat:stats},
@@ -1018,7 +1012,7 @@ const Scan={
     raw:ex.raw.slice(0,20000),recon:nativeText.slice(0,20000)};
    counts.image++;
    r.canvas.width=1;r.canvas.height=1}
-  if(opts.previews&&data.src!=="image"&&!bengaliDocument){try{
+  if(opts.previews&&data.src!=="image"){try{
    const r=await Extract.renderPage(pdf,n,480);const pv=await Img.encode(r.canvas,480,.6);
    const pid=await Store.putAsset(book.id,n,pv.blob,"preview");data.preview={assetId:pid,w:pv.width,h:pv.height};
    r.canvas.width=1;r.canvas.height=1}catch(e){}}
@@ -1030,7 +1024,6 @@ const Scan={
   const title=file.name.replace(/\.pdf$/i,"").trim()||"Untitled";
   const cache={},counts={native:0,image:0,failed:0},failed=[];
   let book=null,batch=[];
-  const expectBn=true;
   try{
    opts.onPhase?.(0,"Checking the text layer…");
    const strategy=await this.probe(pdf,cache);
@@ -1040,7 +1033,7 @@ const Scan={
     if(opts.signal?.aborted)throw new Error("Cancelled.");
     opts.onProgress?.(n,total,n,total);
     let data;
-    try{data=await this.buildTextPage(pdf,pdfjs,n,cache,book,opts,counts,expectBn,strategy.mode)}
+    try{data=await this.buildTextPage(pdf,pdfjs,n,cache,book,opts,counts,strategy.mode)}
     catch(err){data={lines:[],src:"failed",error:String(err?.message||err)};counts.failed++;failed.push(n)}
     batch.push({pageNo:n,data});
     if(batch.length>=LIMITS.pagesPerPut){await Store.putPages(book.id,batch);batch=[]}
@@ -1703,17 +1696,15 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
     const isPdf=it.files.length===1&&ComicSrc.isPdf(it.files[0]);
     if(isPdf){preopened=await Extract.openFile(it.files[0]);
      patch(it.id,{total:preopened.pdf.numPages,work:preopened.pdf.numPages});
-     if(kind==="auto"||kind==="pages"){patch(it.id,{phase:"Checking the text layer…"});
+     if(kind==="auto"){patch(it.id,{phase:"Checking the text layer…"});
       const strategy=await Scan.probe(preopened.pdf,{});
-      if(strategy.mode==="bengali"){kind="text";
-       patch(it.id,{decided:"Bengali Unicode detected → preserve as text; no page images"})}
-      else if(kind==="auto"){kind=strategy.mode==="native"?"text":"pages";
-       patch(it.id,{decided:kind==="text"?"text layer verified → Text":"no usable text → Pages (no scan)"})}}}
+      kind=strategy.mode==="native"?"text":"pages";
+      patch(it.id,{decided:kind==="text"?"text layer verified → Text":"no usable text → Pages (no scan)"})}}
     const onProgress=(p,t,d,w)=>patch(it.id,{page:p,total:t,done:d,work:w,phase:undefined});
     const onPhase=(p,ph)=>patch(it.id,{phase:p?`Page ${p} · ${ph}`:ph});
     let res;
     if(kind==="text")res=await Scan.text(it.files[0],preopened,{...opts,signal:it.abort,onProgress,onPhase,
-     onStrategy:s=>patch(it.id,{decided:s.mode==="bengali"?"Bengali Unicode detected — preserving text":s.mode==="native"?"native Unicode verified":`page images — ${s.reason}`})});
+     onStrategy:s=>patch(it.id,{decided:s.mode==="native"?"native text layer verified":`page images — ${s.reason}`})});
     else if(kind==="pages")res=await Scan.pages(it.files,preopened,{...opts,signal:it.abort,onProgress,onPhase});
     else res=await Scan.comic(it.files,preopened,{...opts,signal:it.abort,onProgress,onPhase});
     if(kind!=="text")patch(it.id,{total:res.book.pageCount,work:res.book.pageCount});
@@ -1849,7 +1840,7 @@ async function VAccount(root,token){document.title="Nightiex — account";
   <div class="card"><h3>Reading data</h3><p class="small muted">Export titles, positions, bookmarks, settings and per-book invert state as JSON.</p>
    <button class="btn block" id="export">Export reading data</button></div>
   <div class="card"><h3>Self-test</h3>
-   <p class="small muted">Checks storage, settings, Bengali shaping, the Unicode gate, invert polarity, themes, gutters, page coverage, no-scan books, comic images and that no PDF is retained.</p>
+   <p class="small muted">Checks storage, settings, Unicode text quality, invert polarity, themes, gutters, page coverage, no-scan books, comic images and that no PDF is retained.</p>
    <button class="btn block" id="diag">Run self-test</button></div>
   ${isCloud?`<button class="btn block" id="signout">Sign out</button>
    <div class="card" style="margin-top:20px;border-color:var(--red)"><h3 style="color:var(--red)">Delete account</h3>
@@ -2416,7 +2407,7 @@ async function VReader(root,token,id){
    ${isText?`<button class="listgo" data-go="verify" style="margin-bottom:8px"><small>Verify this page</small><span>Saved page vs raw, reconstructed and reader text</span></button>`:""}
    <button class="listgo" data-go="bookmarks" style="margin-bottom:8px"><small>Bookmarks</small><span>${bookmarks.length} saved</span></button>
    <button class="listgo" data-go="contents" style="margin-bottom:8px"><small>Contents</small><span>${headings.length?headings.length+" headings":"Detected from the text"}</span></button>
-   <button class="listgo" data-go="search" style="margin-bottom:8px"><small>Search</small><span>Find text in this book (বাংলা too)</span></button>
+   <button class="listgo" data-go="search" style="margin-bottom:8px"><small>Search</small><span>Find text in this book</span></button>
    <button class="listgo" data-go="goto" style="margin-bottom:8px"><small>Go to page</small><span>Page ${isText?position.p:comicIndex} of ${lastPage}</span></button>
    ${isText?`<button class="listgo" data-go="export" style="margin-bottom:8px"><small>Export text</small><span>Download this book as Unicode .txt</span></button>`:""}
    <p class="small faint" style="margin-top:12px">B bookmark · I invert · T theme · ←/→ turn pages in Swipe · Esc closes panels.</p>`});
@@ -2470,7 +2461,7 @@ async function VReader(root,token,id){
   searchResults=out}
  function searchSheet(){
   const sh=UI.sheet({title:"Search",content:`
-   <input class="input" type="search" placeholder="Search the text (বাংলা too)" autocomplete="off" data-q value="${U.esc(searchQuery)}">
+   <input class="input" type="search" placeholder="Search the text" autocomplete="off" data-q value="${U.esc(searchQuery)}">
    <p class="small muted" data-info style="margin:8px 0"></p>
    ${loadedTo<lastPage?`<button class="btn block ghost" data-all>Search the whole book</button>`:""}
    <div style="margin-top:8px" data-list></div>`});
