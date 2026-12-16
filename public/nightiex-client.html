@@ -496,8 +496,7 @@ function fontInfo(name){if(SYSTEM_FONTS[name])return{css:SYSTEM_FONTS[name]};
  for(const[,g,names]of FONT_GROUPS)if(names.includes(name))return{n:name,css:`'${name}',${g}`};
  return{n:"Merriweather",css:"'Merriweather',serif"}}
 function settingsVars(st){const th=THEMES[st.theme]||THEMES.charcoal,fi=fontInfo(st.font);
- const bn=/Bengali|Bangla|Siliguri|Mina/.test(st.font);
- return{"--rbg":th[0],"--rtc":th[1],"--ff":`${fi.css},'Noto Sans Bengali','Noto Serif Bengali',${bn?"sans-serif":"serif"}`,
+ return{"--rbg":th[0],"--rtc":th[1],"--ff":fi.css,
   "--fs":st.fs+"px","--lh":st.lh,"--ls":st.ls+"px","--ws":st.ws+"px","--pad":st.pad+"px","--pg":st.pg+"em","--al":st.al,
   "--fw":st.wt,"--fst":st.it?"italic":"normal","--fvc":st.sc?"small-caps":"normal","--tt":st.up?"uppercase":"none",
   "--td":st.ul?"underline":"none","--cg":st.cg+"px"}}
@@ -1775,20 +1774,12 @@ const Diag={async run(report){const add=(n,s,d)=>report(n,s,d);
   add("Storage roundtrip",v?"pass":"fail",DB.memory?"in-memory fallback":"IndexedDB read/write OK")}catch(e){add("Storage roundtrip","fail",e.message)}
  try{const before=S.settings;await Store.saveSettings(before);const back=await Store.loadSettings();
   add("Settings persist",back.font===before.font&&back.fs===before.fs?"pass":"fail",`${back.font} ${back.fs}px restored`)}catch(e){add("Settings persist","fail",e.message)}
- try{await Fonts.ready("Noto Sans Bengali");const l=document.fonts.check('16px "Noto Sans Bengali"');
-  add("Bengali font",l?"pass":"info",l?"Noto Sans Bengali loaded":"not confirmed (offline?)")}catch(e){add("Bengali font","info",e.message)}
- try{const c=document.createElement("canvas"),x=c.getContext("2d");x.font='40px "Noto Sans Bengali",sans-serif';
-  const j=x.measureText("ক্ত").width,p=x.measureText("ক").width+x.measureText("ত").width;
-  add("Conjunct shaping",j<p*.95?"pass":"info",`ক্ত=${j.toFixed(1)}px vs parts=${p.toFixed(1)}px`)}catch(e){add("Conjunct shaping","info",e.message)}
- try{const good="ক্ষমা জ্ঞান উজ্জ্বল নিদ্রা বিদ্যুৎ কা কি কী কু কূ কে কৈ কো কৌ ০১২৩৪৫৬৭৮৯।";
-  const v=QC.verdict(good,true),bad=QC.verdict("িগত েকাম ্ ক ককককককককককককককককককক",true);
-  add("Unicode QC gate",v.ok&&!bad.ok?"pass":"fail",`valid ${v.ok?"accepted":"REJECTED"}; broken ${bad.ok?"ACCEPTED":"rejected → page image"}`)}catch(e){add("Unicode QC gate","fail",e.message)}
+
+
+
  try{const dInv=invertHex("#121214"),lInv=invertHex("#f4efe4");
   add("Page invert polarity",lumHex(dInv)>0.6&&lumHex(lInv)<0.25?"pass":"fail",`dark → ${dInv} · light → ${lInv}`)}catch(e){add("Page invert polarity","fail",e.message)}
- try{const segs=U.splitScript("বাংলা ও English 12345");
-  const bn=segs.filter(s=>s.bn).map(s=>s.t).join(""),other=segs.filter(s=>!s.bn).map(s=>s.t).join("");
-  const ok=!/English/.test(bn)&&/English/.test(other)&&!/12345/.test(bn)&&U.splitScript("ক্ষমা").length===1;
-  add("Bengali segmentation",ok?"pass":"fail",`bn="${bn.trim()}" · other="${other.trim()}"`)}catch(e){add("Bengali segmentation","fail",e.message)}
+
  try{const n=Object.keys(APP_THEMES).length;add("Theme presets",n===8?"pass":"fail",`${n} app presets · ${Object.keys(THEMES).length} reading surfaces`)}catch(e){add("Theme presets","fail",e.message)}
  try{const r=Paint.selfTest();add("Gutter-only removal",r.ok?"pass":"fail",r.detail)}catch(e){add("Gutter-only removal","fail",e.message)}
  const books=await Store.listBooks().catch(()=>[]);
