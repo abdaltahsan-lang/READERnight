@@ -685,29 +685,35 @@ const Store={
  },
  async deleteSavedPdf(id){return api("/api/saved-pdfs/"+encodeURIComponent(id),{method:"DELETE"})},
  deleteAccount:(password)=>api("/api/account",{method:"DELETE",body:JSON.stringify({password,confirm:"DELETE"})})};
+function pdfTitleKey(value){
+ return String(value||"").replace(/\\.pdf$/i,"").replace(/\\s+/g," ").trim().toLowerCase();
+}
+function readerPageHasContent(data){
+ if(!data||typeof data!=="object")return false;
+ const lines=Array.isArray(data.lines)?data.lines:[];
+ // A page made up only of isolated page numbers is not readable body content.
+ const visible=lines.filter(line=>{
+  const t=String(line?.t||"").trim();
+  return t&&!/^[-–\\s]*[\\d০-৯]{1,4}[-–\\s]*$/.test(t);
+ });
+ const text=visible.map(line=>String(line.t||"")).join(" ");
+ return !!data.pageImage?.assetId||(visible.length>0&&QC.verdict(text).ok);
+}
 async function savedPdfReaderCopyIsComplete(book,onStatus=()=>{}){
  const total=Math.max(0,Number(book?.pageCount)||0);
  if(!total)return false;
- const cacheKey="nx.pdf-reader-v2."+ownerId()+"."+book.id;
- try{if(localStorage.getItem(cacheKey)==="ok")return true}catch(e){}
  let seen=0;
  for(let from=1;from<=total;from+=20){
   const to=Math.min(total,from+19);
   onStatus("Checking saved pages · "+to+"/"+total);
   const rows=await Store.getPages(book.id,from,to);
-  const byNo=new Map(rows.map(row=>[row.pageNo,row.data]));
+  const byNo=new Map(rows.map(row=>[Number(row.pageNo),row.data]));
   for(let pageNo=from;pageNo<=to;pageNo++){
-   const data=byNo.get(pageNo);
-   if(!data)return false;
-   const hasText=Array.isArray(data.lines)&&data.lines.some(line=>String(line?.t||"").trim().length>0);
-   const hasPageImage=!!data.pageImage?.assetId;
-   if(!hasText&&!hasPageImage)return false;
+   if(!readerPageHasContent(byNo.get(pageNo)))return false;
    seen++;
   }
  }
- if(seen!==total)return false;
- try{localStorage.setItem(cacheKey,"ok")}catch(e){}
- return true;
+ return seen===total;
 }
 async function openSavedPdfRecord(saved,button=null,onLinked=()=>{}){
  if(!saved||!saved.id||(button&&button.disabled))return;
@@ -736,6 +742,17 @@ async function openSavedPdfRecord(saved,button=null,onLinked=()=>{}){
   try{
    const total=preopened.pdf.numPages;
    if(total>LIMITS.maxPagesPerBook)throw new Error("This PDF has "+total+" pages. The reader limit is "+LIMITS.maxPagesPerBook+".");
+   // A previous interrupted import can leave an empty book shell that was never
+   // linked to its original PDF. Reuse that shell as the replacement target.
+   if(!replaceBook&&!saved.readerBookId){
+    const key=pdfTitleKey(saved.filename);
+    const candidates=(await Store.listBooks()).filter(book=>
+     book.kind==="text"&&Number(book.pageCount)===total&&pdfTitleKey(book.title)===key);
+    for(const candidate of candidates){
+     const complete=await savedPdfReaderCopyIsComplete(candidate,status).catch(()=>false);
+     if(!complete){replaceBook=candidate;status("Repairing interrupted reader copy…");break}
+    }
+   }
    status("Checking page content…");
    const strategy=await Scan.probe(preopened.pdf,{});
    const onProgress=(page,count)=>status("Preparing reader · "+page+"/"+count);
@@ -751,11 +768,16 @@ async function openSavedPdfRecord(saved,button=null,onLinked=()=>{}){
      await Store.addBookmark(result.book.id,mark.p,mark.l,mark.s||"").catch(()=>{});
     }
    }
+   status("Verifying every saved page…");
+   const verified=await savedPdfReaderCopyIsComplete(result.book,status);
+   if(!verified){
+    await Store.deleteBook(result.book.id).catch(()=>{});
+    throw new Error("Nightiex could not verify the rebuilt pages. Your original PDF is still safe; no blank reader copy was linked.");
+   }
    status("Saving reader link…");
    try{await Store.linkSavedPdfReader(saved.id,result.book.id)}
    catch(error){await Store.deleteBook(result.book.id).catch(()=>{});throw error}
    saved.readerBookId=result.book.id;
-   try{localStorage.setItem("nx.pdf-reader-v2."+ownerId()+"."+result.book.id,"ok")}catch(e){}
    onLinked(saved,replaceBook);
    if(replaceBook)await Store.deleteBook(replaceBook.id).catch(()=>{});
    UI.toast(replaceBook?"Original PDF reader copy repaired. Your cloud PDF is unchanged.":"Reader copy ready. Your original cloud PDF remains unchanged.");
@@ -1086,11 +1108,15 @@ const Scan={
   return{mode:"native",reason:""}},
  async buildTextPage(pdf,pdfjs,n,cache,book,opts,counts,mode){
   const ex=await Extract.pageText(pdf,n,cache);
-  const nativeText=ex.lines.map(l=>l.t).join(" ");
+  const visibleLines=ex.lines.filter(line=>{
+   const t=String(line?.t||"").trim();
+   return t&&!/^[-–\\s]*[\\d০-৯]{1,4}[-–\\s]*$/.test(t);
+  });
+  const nativeText=visibleLines.map(line=>line.t).join(" ");
   const stats=QC.stat(nativeText),v=QC.verdict(nativeText);
-  // Validate each page independently. A mixed PDF can have selectable text on
-  // some pages and scanned/image-only pages elsewhere; never force text on all pages.
-  const useNative=v.ok;
+  // Validate each page independently. A page containing only page numbers is
+  // not readable body text, so retain its complete PDF rendering instead.
+  const useNative=v.ok&&visibleLines.length>0;
   let data;
   if(useNative){
    const images=[];
@@ -2724,6 +2750,18 @@ async function VReader(root,token,id){
   await loadUpTo(Math.min(lastPage,Math.max(CHUNK,position.p+2)),(d,t)=>showLoad(`Restoring… ${d}/${t} pages`));
   restoringText=false;if(!alive)return;
   hideLoad();rebuild();
+  // Recover an interrupted/orphaned reader copy even when it was opened from
+  // the Books tab rather than from Original PDFs.
+  if(!blocks.length&&S.mode==="cloud"){
+   const originals=await Store.listSavedPdfs().catch(()=>[]);
+   const original=originals.find(item=>pdfTitleKey(item.filename)===pdfTitleKey(book.title));
+   if(original){
+    showLoad("Repairing from the original PDF…");
+    await openSavedPdfRecord(original,null);
+    if(!alive)return;
+    hideLoad();rebuild();
+   }
+  }
   const go=()=>{if(alive)jumpToPosition(position)};
   go();restored=true;Fonts.load(settings.font,go);
   if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>setTimeout(go,60));
