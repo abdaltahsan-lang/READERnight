@@ -342,6 +342,39 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
  .rbar .btn.icon{width:32px;height:32px}.rbar .btn.labelled{padding:8px 9px}
  .btn.pill{padding:0 9px}.btn.pill .pill-label{display:none}.rbar .sep{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+
+/* Original-PDF reader: dedicated in-app controls and scrollable page surface. */
+.pdf-viewer{background:var(--bg0);color:var(--tx)}
+.pdf-viewer .rbar{position:relative;inset:auto;height:auto;min-height:50px;padding:var(--safe-t) 10px 6px;flex:0 0 auto}
+.pdf-viewer .rbar .title{text-align:left}
+.pdf-reader-toolbar{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:var(--bar-bg);border-bottom:1px solid var(--line);flex:0 0 auto}
+.pdf-reader-group{display:flex;align-items:center;justify-content:center;gap:5px;flex:0 0 auto}
+.pdf-reader-toolbar .btn{min-height:36px;padding:7px 10px}
+.pdf-reader-toolbar .btn:disabled{opacity:.35;cursor:not-allowed}
+.pdf-page-label{display:inline-flex;align-items:center;gap:5px;color:var(--tx2);font-size:12px;white-space:nowrap}
+.pdf-page-label input{width:52px;height:36px;border:1px solid var(--line2);border-radius:7px;background:var(--bg2);color:var(--tx);text-align:center;font:inherit}
+.pdf-zoom-value{min-width:42px;text-align:center;font-size:12px;color:var(--tx2);font-variant-numeric:tabular-nums}
+.pdf-reader-extra{display:flex;align-items:center;gap:5px}
+.pdf-reader-info{flex:0 0 auto;margin:0;padding:6px 12px;text-align:center;background:var(--bg1);border-bottom:1px solid var(--line);font-size:12px}
+.pdf-viewer .vbody{position:relative;flex:1;min-height:0;overflow:auto;overflow-x:auto;padding:14px 10px calc(24px + var(--safe-b));overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.pdf-viewer .vpage{position:relative;display:block;width:min(100%,900px);max-width:none;min-height:320px;margin:0 auto 18px;padding:24px 0 0;background:#fff;border-radius:3px;overflow:visible;box-shadow:var(--shadow);aspect-ratio:.72}
+.pdf-viewer .vpage canvas{display:block;width:100%;height:auto;max-width:none;margin:0 auto;background:#fff}
+.pdf-viewer .vpage-number{position:absolute;top:4px;left:8px;z-index:1;padding:2px 6px;border-radius:4px;background:rgba(20,20,24,.7);color:#fff;font-size:10px;pointer-events:none}
+.pdf-viewer .vpage-error{position:absolute;left:12px;right:12px;bottom:12px;margin:0;padding:8px;border-radius:6px;background:#381d20;color:#ffd6d6;font-size:12px}
+.pdf-viewer .vpage-error[hidden]{display:none}
+.pdf-viewer.inv .vpage{filter:invert(1) hue-rotate(180deg)}
+.read-original{margin-top:9px;width:100%}
+@media(max-width:600px){
+ .pdf-viewer .rbar{gap:5px;padding-inline:6px}
+ .pdf-viewer .rbar .title{font-size:12px}
+ .pdf-reader-toolbar{justify-content:space-between;gap:6px;padding:7px 5px}
+ .pdf-reader-group{gap:3px}
+ .pdf-reader-toolbar .btn{min-width:34px;padding:7px 8px;font-size:13px}
+ .pdf-reader-extra{width:100%;justify-content:center}
+ .pdf-viewer .vbody{padding:10px 6px calc(18px + var(--safe-b))}
+}
+
 </style>
 </head>
 <body>
@@ -1665,7 +1698,7 @@ async function VLibrary(root,token){document.title="Nightiex — library";
     <div class="meta"><span>${b.isOriginalPdf?"Original PDF · Cloud":b.kind==="comic"?"Comic":sum?.mode==="pages"?"Pages":"Book"}</span><span>·</span><span>${b.isOriginalPdf&&!b.pageCount?U.bytes(b.originalSizeBytes):b.pageCount+" pages"}</span>
      <span>·</span><span>${b.isOriginalPdf?"Double-click to read":b.lastOpenedAt?U.rel(b.lastOpenedAt):"new"}</span></div>
     ${sum?`<div class="meta" style="margin-top:3px"><span>${U.esc(compositionText(sum))}</span></div>`:""}
-    <div class="progress"><i style="width:${pctOf(b)}%"></i></div></div></div>`}).join("")+`</div>`;
+    <div class="progress"><i style="width:${pctOf(b)}%"></i></div>${b.isOriginalPdf?'<button class="btn sm primary read-original" type="button" data-read="'+U.esc(b.savedPdfId)+'">Read PDF</button>':""}</div></div></div>`}).join("")+`</div>`;
   shelf.querySelectorAll("[data-cover]").forEach(el=>coverObs.observe(el));
   shelf.querySelectorAll(".bookcard").forEach(card=>{const id=card.dataset.id,b=books.find(x=>x.id===id);
    card.title=b&&b.isOriginalPdf?"Double-click to open this PDF":"Open book";
@@ -1679,6 +1712,7 @@ async function VLibrary(root,token){document.title="Nightiex — library";
    });
    card.addEventListener("keydown",e=>{if(e.key==="Enter"&&!selecting){
     if(b&&b.isOriginalPdf)openOriginalPdfDirect(b.savedPdfId);else App.go("#/read/"+id)}})});
+  shelf.querySelectorAll("[data-read]").forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();openOriginalPdfDirect(b.dataset.read)});
   shelf.querySelectorAll("[data-menu]").forEach(b=>b.onclick=e=>{e.stopPropagation();openManage(b.dataset.menu)});
   shelf.querySelectorAll("[data-sel]").forEach(b=>b.onclick=e=>{e.stopPropagation();toggleSel(b.dataset.sel)})}
  function toggleSel(id){selected.has(id)?selected.delete(id):selected.add(id);renderShelf();renderSelbar()}
@@ -1907,48 +1941,288 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
  if(prefiles&&prefiles.length)addFiles(prefiles);else render()}
 async function VViewer(file,options={}){
  const savedOriginal=!!options.savedOriginal;
- const el=U.node(`<div class="viewer" role="dialog" aria-modal="true" aria-label="Read a PDF">
-  <div class="rbar"><button class="btn icon" data-x aria-label="Close">×</button><span class="title">${U.esc(file.name)}</span>
-  <button class="btn pill" data-vinv aria-pressed="false" title="Invert page colors (I)">${ICONS.invert}<span class="pill-label">Invert</span></button>
-  ${savedOriginal?"":'<button class="btn sm" data-savepages>Save pages</button><button class="btn sm primary" data-scan>Scan</button>'}</div>
-  <p class="small muted" style="padding:calc(56px + var(--safe-t)) 14px 0;margin:0" data-info>${savedOriginal?"Opening your saved original PDF directly.": "Read in your browser only. Nothing is saved yet."}</p>
-  ${savedOriginal?"":'<div class="row" style="padding:8px 14px 0"><button class="btn sm primary" data-saveoriginal>Save original PDF unchanged</button></div>'}
-  <div class="vbody><p class="small muted" style="text-align:center;padding:24px">Opening…</p></div></div>`);
- document.getElementById("overlays").appendChild(el);document.body.classList.add("lock");
- const body=el.querySelector(".vbody");let pdf=null,dead=false,viv=false;const obs=[];
+ const el=U.node(
+  '<div class="viewer pdf-viewer" role="dialog" aria-modal="true" aria-label="Read a PDF">'+
+   '<div class="rbar">'+
+    '<button class="btn icon" data-x aria-label="Close PDF reader">×</button>'+
+    '<span class="title">'+U.esc(file.name)+'</span>'+
+    '<button class="btn pill" data-vinv aria-pressed="false" title="Invert page colors (I)">'+ICONS.invert+'<span class="pill-label">Invert</span></button>'+
+   '</div>'+
+   '<div class="pdf-reader-toolbar" role="toolbar" aria-label="PDF reader controls">'+
+    '<div class="pdf-reader-group">'+
+     '<button class="btn sm" data-first title="First page">|‹</button>'+
+     '<button class="btn sm" data-prev title="Previous page">‹</button>'+
+     '<label class="pdf-page-label"><input data-page type="number" min="1" value="1" aria-label="Current page"><span>/ <b data-total>—</b></span></label>'+
+     '<button class="btn sm" data-next title="Next page">›</button>'+
+     '<button class="btn sm" data-last title="Last page">›|</button>'+
+    '</div>'+
+    '<div class="pdf-reader-group">'+
+     '<button class="btn sm" data-zoom-out title="Zoom out">−</button>'+
+     '<span class="pdf-zoom-value" data-zoom>100%</span>'+
+     '<button class="btn sm" data-zoom-in title="Zoom in">+</button>'+
+     '<button class="btn sm" data-fit title="Fit page to width">Fit</button>'+
+     '<button class="btn sm" data-rotate title="Rotate clockwise">↻</button>'+
+    '</div>'+
+   '</div>'+
+   '<p class="small muted pdf-reader-info" data-info>Opening PDF…</p>'+
+   '<div class="vbody"><p class="small muted" style="text-align:center;padding:24px">Opening PDF…</p></div>'+
+  '</div>'
+ );
+ const overlayRoot=document.getElementById("overlays")||document.body;
+ overlayRoot.appendChild(el);
+ document.body.classList.add("lock");
+
+ const body=el.querySelector(".vbody");
+ const info=el.querySelector("[data-info]");
+ const pageInput=el.querySelector("[data-page]");
+ const totalLabel=el.querySelector("[data-total]");
+ const zoomLabel=el.querySelector("[data-zoom]");
  const vinvBtn=el.querySelector("[data-vinv]");
- const setVInv=v=>{viv=v;el.classList.toggle("inv",viv);vinvBtn.setAttribute("aria-pressed",viv);
-  UI.toast(viv?"Page colors inverted.":"Page colors restored.")};
- vinvBtn.onclick=()=>setVInv(!viv);
- const escFn=e=>{if(e.key==="Escape")close();
-  if(e.key.toLowerCase()==="i"&&!UI.sheetEl){e.preventDefault();setVInv(!viv)}};
- const close=()=>{dead=true;obs.forEach(o=>o.disconnect());el.remove();document.body.classList.remove("lock");
-  document.removeEventListener("keydown",escFn);if(pdf&&pdf.destroy)pdf.destroy().catch(()=>{})};
- document.addEventListener("keydown",escFn);App.onCleanup(close);
- el.querySelector("[data-x]").onclick=close;
- if(!savedOriginal){
-  const originalBtn=el.querySelector("[data-saveoriginal]");
-  originalBtn.onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="original";App.go("#/import")};
-  el.querySelector("[data-scan]").onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="auto";App.go("#/import")};
-  el.querySelector("[data-savepages]").onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="pages";App.go("#/import")};
+ if(!body||!info||!pageInput||!totalLabel||!zoomLabel||!vinvBtn){
+  el.remove();
+  document.body.classList.remove("lock");
+  UI.toast("The PDF reader interface could not be initialized.");
+  return;
  }
- try{const o=await Extract.openFile(file);pdf=o.pdf;if(dead)return;
-  el.querySelector("[data-info]").textContent=savedOriginal
-   ?`${pdf.numPages} pages · Original file opened directly from your cloud library. Scroll to read every page.`
-   :`${pdf.numPages} pages · “Save pages” stores every page as an image without scanning. “Save original PDF unchanged” sends the exact source bytes through the shared Import queue.`;
-  body.innerHTML="";
+
+ let pdf=null,dead=false,viv=false,zoom=1,rotation=0,currentPage=1;
+ let renderVersion=0,scrollFrame=0,resizeFrame=0;
+ const observers=[];
+ const states=new Map();
+ const pageNodes=[];
+
+ const setVInv=v=>{
+  viv=!!v;
+  el.classList.toggle("inv",viv);
+  vinvBtn.setAttribute("aria-pressed",String(viv));
+ };
+ vinvBtn.onclick=()=>setVInv(!viv);
+
+ const close=()=>{
+  if(dead)return;
+  dead=true;
+  renderVersion++;
+  observers.forEach(o=>o.disconnect());
+  states.forEach(state=>{try{state.task?.cancel?.()}catch(e){}});
+  body.removeEventListener("scroll",onScroll);
+  window.removeEventListener("resize",onResize);
+  document.removeEventListener("keydown",keyFn);
+  el.remove();
+  document.body.classList.remove("lock");
+  if(pdf&&pdf.destroy)pdf.destroy().catch(()=>{});
+ };
+ const keyFn=e=>{
+  const target=e.target;
+  if(target instanceof HTMLInputElement||target instanceof HTMLTextAreaElement)return;
+  if(e.key==="Escape"){close();return}
+  if(e.key.toLowerCase()==="i"&&!UI.sheetEl){e.preventDefault();setVInv(!viv);return}
+  if(e.key==="ArrowRight"||e.key==="PageDown"){e.preventDefault();goToPage(currentPage+1);return}
+  if(e.key==="ArrowLeft"||e.key==="PageUp"){e.preventDefault();goToPage(currentPage-1);return}
+  if(e.key==="+"||e.key==="="){e.preventDefault();setZoom(zoom+.15);return}
+  if(e.key==="-"){e.preventDefault();setZoom(zoom-.15)}
+ };
+ const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
+ const updateControls=()=>{
+  const total=pdf?.numPages||0;
+  pageInput.value=String(currentPage);
+  totalLabel.textContent=String(total||"—");
+  el.querySelector("[data-first]").disabled=!total||currentPage<=1;
+  el.querySelector("[data-prev]").disabled=!total||currentPage<=1;
+  el.querySelector("[data-next]").disabled=!total||currentPage>=total;
+  el.querySelector("[data-last]").disabled=!total||currentPage>=total;
+  zoomLabel.textContent=Math.round(zoom*100)+"%";
+ };
+ const goToPage=n=>{
+  if(!pdf||!pageNodes.length)return;
+  currentPage=clamp(Math.floor(Number(n)||1),1,pdf.numPages);
+  updateControls();
+  const target=pageNodes[currentPage-1];
+  if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
+  if(target)void drawPage(currentPage);
+ };
+ const setZoom=n=>{
+  zoom=clamp(Math.round(n*100)/100,.5,2.5);
+  updateControls();
+  rerenderVisible();
+ };
+ const setRotation=n=>{
+  rotation=((n%360)+360)%360;
+  rerenderVisible();
+ };
+ const updateCurrentPage=()=>{
+  if(!pageNodes.length)return;
+  const anchor=body.scrollTop+Math.min(100,body.clientHeight*.18);
+  let lo=0,hi=pageNodes.length-1,best=0;
+  while(lo<=hi){
+   const mid=(lo+hi)>>1;
+   if(pageNodes[mid].offsetTop<=anchor){best=mid;lo=mid+1}else hi=mid-1;
+  }
+  currentPage=best+1;
+  if(document.activeElement!==pageInput)pageInput.value=String(currentPage);
+  updateControls();
+ };
+ const onScroll=()=>{
+  if(scrollFrame)return;
+  scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;if(!dead)updateCurrentPage()});
+ };
+ const onResize=()=>{
+  if(resizeFrame)cancelAnimationFrame(resizeFrame);
+  resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;if(!dead)rerenderVisible()});
+ };
+ body.addEventListener("scroll",onScroll,{passive:true});
+ window.addEventListener("resize",onResize,{passive:true});
+ document.addEventListener("keydown",keyFn);
+ App.onCleanup(close);
+
+ el.querySelector("[data-x]").onclick=close;
+ el.querySelector("[data-first]").onclick=()=>goToPage(1);
+ el.querySelector("[data-prev]").onclick=()=>goToPage(currentPage-1);
+ el.querySelector("[data-next]").onclick=()=>goToPage(currentPage+1);
+ el.querySelector("[data-last]").onclick=()=>goToPage(pdf?.numPages||1);
+ el.querySelector("[data-zoom-out]").onclick=()=>setZoom(zoom-.15);
+ el.querySelector("[data-zoom-in]").onclick=()=>setZoom(zoom+.15);
+ el.querySelector("[data-fit]").onclick=()=>setZoom(1);
+ el.querySelector("[data-rotate]").onclick=()=>setRotation(rotation+90);
+ const submitPage=()=>goToPage(pageInput.value);
+ pageInput.addEventListener("change",submitPage);
+ pageInput.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();submitPage();pageInput.blur()}});
+
+ if(!savedOriginal){
+  const extra=U.node(
+   '<div class="pdf-reader-extra">'+
+    '<button class="btn sm" data-savepages>Save pages</button>'+
+    '<button class="btn sm primary" data-scan>Scan as book</button>'+
+    '<button class="btn sm" data-saveoriginal>Save original PDF</button>'+
+   '</div>'
+  );
+  el.querySelector(".pdf-reader-toolbar").appendChild(extra);
+  extra.querySelector("[data-saveoriginal]").onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="original";App.go("#/import")};
+  extra.querySelector("[data-scan]").onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="auto";App.go("#/import")};
+  extra.querySelector("[data-savepages]").onclick=()=>{close();S.pendingFiles=[file];S.pendingMode="pages";App.go("#/import")};
+ }
+
+ function clearState(state,restorePlaceholder=true){
+  try{state.task?.cancel?.()}catch(e){}
+  state.task=null;
+  state.rendering=false;
+  state.rendered=false;
+  if(state.canvas){state.canvas.width=1;state.canvas.height=1;state.canvas.style.width="100%";state.canvas.style.height="auto"}
+  if(restorePlaceholder&&state.wrap){state.wrap.style.width="min(100%, 900px)";state.wrap.style.aspectRatio="0.72"}
+ }
+ async function drawPage(n){
+  const state=states.get(n);
+  if(!state||dead||!pdf||state.rendered||state.rendering)return;
+  state.rendering=true;
+  const version=renderVersion;
+  try{
+   const page=await pdf.getPage(n);
+   if(dead||version!==renderVersion){state.rendering=false;return}
+   const base=page.getViewport({scale:1,rotation});
+   const available=Math.max(240,Math.min(1100,body.clientWidth-24));
+   const fitScale=Math.min(1.5,available/base.width);
+   const viewport=page.getViewport({scale:fitScale*zoom,rotation});
+   const canvas=state.canvas,wrap=state.wrap;
+   const ratio=Math.min(1.75,window.devicePixelRatio||1);
+   canvas.width=Math.max(1,Math.ceil(viewport.width*ratio));
+   canvas.height=Math.max(1,Math.ceil(viewport.height*ratio));
+   canvas.style.width=Math.ceil(viewport.width)+"px";
+   canvas.style.height=Math.ceil(viewport.height)+"px";
+   wrap.style.width=Math.ceil(viewport.width)+"px";
+   wrap.style.aspectRatio=Math.ceil(viewport.width)+" / "+Math.ceil(viewport.height);
+   const ctx=canvas.getContext("2d",{alpha:false});
+   if(!ctx)throw new Error("This browser could not create a PDF drawing surface.");
+   ctx.fillStyle="#fff";
+   ctx.fillRect(0,0,canvas.width,canvas.height);
+   const task=page.render({
+    canvasContext:ctx,
+    viewport,
+    transform:ratio===1?undefined:[ratio,0,0,ratio,0,0],
+    background:"#ffffff"
+   });
+   state.task=task;
+   await task.promise;
+   if(dead||version!==renderVersion){state.rendering=false;return}
+   state.task=null;
+   state.rendered=true;
+   state.rendering=false;
+   const error=wrap.querySelector(".vpage-error");
+   if(error)error.hidden=true;
+  }catch(err){
+   if(dead||version!==renderVersion)return;
+   state.task=null;
+   state.rendering=false;
+   state.rendered=false;
+   const error=state.wrap.querySelector(".vpage-error");
+   if(error){error.textContent=Extract.pdfError(err);error.hidden=false}
+  }
+ }
+ function rerenderVisible(){
+  renderVersion++;
+  states.forEach(state=>clearState(state));
+  if(dead||!pageNodes.length)return;
+  requestAnimationFrame(()=>{
+   if(dead)return;
+   const top=body.getBoundingClientRect().top-1100;
+   const bottom=body.getBoundingClientRect().bottom+1100;
+   pageNodes.forEach((node,index)=>{
+    const rect=node.getBoundingClientRect();
+    if(rect.bottom>=top&&rect.top<=bottom)void drawPage(index+1);
+   });
+  });
+ }
+ function makePages(){
+  body.replaceChildren();
+  pageNodes.length=0;
+  states.clear();
+  const lazy=new IntersectionObserver(entries=>{
+   entries.forEach(entry=>{
+    const n=Number(entry.target.dataset.page);
+    if(entry.isIntersecting){void drawPage(n)}
+    else{
+     const state=states.get(n);
+     if(state&&state.rendered&&Math.abs(n-currentPage)>3)clearState(state);
+    }
+   });
+  },{root:body,rootMargin:"1100px 0px"});
+  observers.push(lazy);
   for(let n=1;n<=pdf.numPages;n++){
-   const wrap=U.node(`<div class="vpage" style="aspect-ratio:2/3"><canvas aria-label="PDF page ${n}"></canvas></div>`);
-   body.appendChild(wrap);const canvas=wrap.querySelector("canvas");let rendered=false;
-   const draw=async()=>{if(rendered||dead)return;rendered=true;
-    try{const r=await Extract.renderPage(pdf,n,Math.min(1100,window.innerWidth*2));if(dead)return;
-     canvas.width=r.canvas.width;canvas.height=r.canvas.height;
-     wrap.style.aspectRatio=`${r.canvas.width} / ${r.canvas.height}`;
-     canvas.getContext("2d").drawImage(r.canvas,0,0);r.canvas.width=1;r.canvas.height=1}catch(e){rendered=false}};
-   const ob=new IntersectionObserver(es=>es.forEach(en=>{if(en.isIntersecting)draw();
-    else if(rendered){canvas.width=1;canvas.height=1;rendered=false}}),{root:body,rootMargin:"900px 0px"});
-   ob.observe(wrap);obs.push(ob)}
- }catch(err){if(!dead)body.innerHTML=`<p class="note error" style="margin:14px">${U.esc(Extract.pdfError(err))}</p>`}}
+   const wrap=U.node(
+    '<section class="vpage" data-page="'+n+'" aria-label="PDF page '+n+'">'+
+     '<span class="vpage-number">Page '+n+'</span>'+
+     '<canvas aria-label="PDF page '+n+'"></canvas>'+
+     '<p class="vpage-error" hidden role="alert"></p>'+
+    '</section>'
+   );
+   const state={wrap,canvas:wrap.querySelector("canvas"),task:null,rendering:false,rendered:false};
+   states.set(n,state);
+   pageNodes.push(wrap);
+   body.appendChild(wrap);
+   lazy.observe(wrap);
+  }
+  currentPage=1;
+  updateControls();
+  updateCurrentPage();
+  void drawPage(1);
+ }
+ try{
+  const opened=await Extract.openFile(file);
+  pdf=opened.pdf;
+  if(dead){pdf.destroy?.().catch?.(()=>{});return}
+  if(!pdf||!pdf.numPages)throw new Error("This PDF contains no pages.");
+  totalLabel.textContent=String(pdf.numPages);
+  info.textContent=savedOriginal
+   ?pdf.numPages+" pages · Original PDF opened from your cloud library. Your saved original remains unchanged."
+   :pdf.numPages+" pages · Use the controls to navigate, zoom and rotate.";
+  makePages();
+  updateControls();
+ }catch(err){
+  if(!dead){
+   info.textContent=Extract.pdfError(err);
+   body.replaceChildren(U.node('<p class="note error" style="margin:14px" role="alert">'+U.esc(Extract.pdfError(err))+'</p>'));
+  }
+ }
+}
+
 const Diag={async run(report){const add=(n,s,d)=>report(n,s,d);
  try{await DB.setMeta("diag",Date.now());const v=await DB.meta("diag");
   add("Storage roundtrip",v?"pass":"fail",DB.memory?"in-memory fallback":"IndexedDB read/write OK")}catch(e){add("Storage roundtrip","fail",e.message)}
