@@ -57,6 +57,7 @@ export default function HomeClient({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [message, setMessage] = useState("");
   const [pdfNotice, setPdfNotice] = useState("");
+  const [openingPdf, setOpeningPdf] = useState<string | null>(null);
   const [savedPdfs, setSavedPdfs] = useState<SavedPdf[]>([]);
   const [viewFile, setViewFile] = useState<File | null>(null);
   const [scanFile, setScanFile] = useState<File | null>(null);
@@ -117,6 +118,28 @@ export default function HomeClient({
       setMessage("Could not rename this book.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function openSavedPdf(pdf: SavedPdf) {
+    if (openingPdf) return;
+    setOpeningPdf(pdf.id);
+    setPdfNotice("");
+    try {
+      const res = await fetch(`/api/saved-pdfs/${pdf.id}`, { cache: "no-store" });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || "Could not load this saved PDF.");
+      }
+      const blob = await res.blob();
+      if (blob.size !== pdf.sizeBytes || blob.size < 5) {
+        throw new Error("The saved PDF arrived incomplete. Try downloading it to check the original.");
+      }
+      setViewFile(new File([blob], pdf.filename, { type: "application/pdf" }));
+    } catch (error) {
+      setPdfNotice(error instanceof Error ? error.message : "Could not open this saved PDF.");
+    } finally {
+      setOpeningPdf(null);
     }
   }
 
@@ -220,7 +243,22 @@ export default function HomeClient({
             <h2>Saved original PDFs</h2>
             {savedPdfs.map((pdf) => (
               <div className="bookrow" key={pdf.id}>
-                <div className="card" style={{ paddingRight: 12 }}>
+                <div
+                  className="card"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Open ${pdf.filename}; double-click to read`}
+                  aria-busy={openingPdf === pdf.id}
+                  onDoubleClick={() => void openSavedPdf(pdf)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      void openSavedPdf(pdf);
+                    }
+                  }}
+                  style={{ paddingRight: 12, cursor: "pointer" }}
+                  title="Double-click to read this saved PDF"
+                >
                   <h3>{pdf.filename}</h3>
                   <div className="meta">
                     <span>Original PDF</span>
@@ -228,9 +266,14 @@ export default function HomeClient({
                     <span>{formatBytes(pdf.sizeBytes)}</span>
                     <span>·</span>
                     <span>{when(pdf.createdAt)}</span>
+                    <span>·</span>
+                    <span>{openingPdf === pdf.id ? "Opening…" : "Double-click to read"}</span>
                   </div>
                 </div>
-                <a className="btn primary" href={`/api/saved-pdfs/${pdf.id}`}>
+                <button className="btn primary" onClick={() => void openSavedPdf(pdf)} disabled={openingPdf !== null}>
+                  {openingPdf === pdf.id ? "Opening…" : "Read"}
+                </button>
+                <a className="btn" href={`/api/saved-pdfs/${pdf.id}`}>
                   Download
                 </a>
                 <button
