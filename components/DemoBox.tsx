@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { fontInfo, loadFont } from "@/lib/fonts";
+import { loadFont } from "@/lib/fonts";
 import { settingsVars, type Settings } from "@/lib/settings";
 
 export const DEMO_ENGLISH =
@@ -15,8 +15,6 @@ export default function DemoBox({
   className?: string;
 }) {
   const vars = settingsVars(settings);
-  const info = fontInfo(settings.font);
-
   useEffect(() => {
     loadFont(settings.font);
   }, [settings.font]);
