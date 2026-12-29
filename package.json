@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "migrate": "node scripts/migrate.mjs"
+    "migrate": "node scripts/migrate.mjs",
+    "postinstall": "node scripts/copy-pdfjs.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",
