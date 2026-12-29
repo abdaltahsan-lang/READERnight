@@ -731,6 +731,18 @@ const Store={
    throw error;
   }
  },
+ async listSavedPdfBookmarks(id){
+  const d=await api("/api/saved-pdfs/"+encodeURIComponent(id)+"/bookmarks");
+  return d.bookmarks||[];
+ },
+ async addSavedPdfBookmark(id,p,s=""){
+  const d=await api("/api/saved-pdfs/"+encodeURIComponent(id)+"/bookmarks",{method:"POST",body:JSON.stringify({p,s})});
+  return d.bookmarks||[];
+ },
+ async removeSavedPdfBookmark(id,p){
+  const d=await api("/api/saved-pdfs/"+encodeURIComponent(id)+"/bookmarks?p="+encodeURIComponent(p),{method:"DELETE"});
+  return d.bookmarks||[];
+ },
  async deleteSavedPdf(id){return api("/api/saved-pdfs/"+encodeURIComponent(id),{method:"DELETE"})},
  deleteAccount:(password)=>api("/api/account",{method:"DELETE",body:JSON.stringify({password,confirm:"DELETE"})})};
 function pdfTitleKey(value){
@@ -1667,7 +1679,7 @@ async function VLibrary(root,token){document.title="Nightiex — library";
    UI.toast("Opening original PDF…",{duration:1800});
    const file=await Store.getSavedPdfFile(saved.id,saved.filename);
    if(token!==S.token)return;
-   await VViewer(file,{savedOriginal:true});
+   await VViewer(file,{savedOriginal:true,savedPdfId:saved.id});
   }catch(error){UI.toast(error.message||"Could not open this original PDF.")}
  }
  async function deleteCloudPdfEntry(book){
@@ -2009,6 +2021,10 @@ async function VViewer(file,options={}){
      '<button class="btn sm" data-last title="Last page">›|</button>'+
     '</div>'+
     '<div class="pdf-reader-group">'+
+     '<button class="btn sm" data-add-bookmark title="Bookmark this page">Bookmark page</button>'+
+     '<button class="btn sm" data-show-bookmarks title="Show saved bookmarks">Bookmarks (0)</button>'+
+    '</div>'+
+    '<div class="pdf-reader-group">'+
      '<button class="btn sm" data-zoom-out title="Zoom out">−</button>'+
      '<span class="pdf-zoom-value" data-zoom>100%</span>'+
      '<button class="btn sm" data-zoom-in title="Zoom in">+</button>'+
@@ -2016,6 +2032,7 @@ async function VViewer(file,options={}){
      '<button class="btn sm" data-rotate title="Rotate clockwise">↻</button>'+
     '</div>'+
    '</div>'+
+   '<div class="pdf-bookmarks-panel" data-bookmarks-panel hidden></div>'+
    '<p class="small muted pdf-reader-info" data-info>Opening PDF…</p>'+
    '<div class="vbody"><p class="small muted" style="text-align:center;padding:24px">Opening PDF…</p></div>'+
   '</div>'
