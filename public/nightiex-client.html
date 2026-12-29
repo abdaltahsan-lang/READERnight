@@ -1196,7 +1196,7 @@ const Scan={
     raw:ex.raw.slice(0,20000),recon:nativeText.slice(0,20000)};
    counts.image++;
    r.canvas.width=1;r.canvas.height=1}
-  if((opts.previews||n===1)&&data.src!=="image"{try{
+  if((opts.previews||n===1)&&data.src!=="image"){try{
    const r=await Extract.renderPage(pdf,n,480);const pv=await Img.encode(r.canvas,480,.6);
    const pid=await Store.putAsset(book.id,n,pv.blob,"preview");data.preview={assetId:pid,w:pv.width,h:pv.height};
    r.canvas.width=1;r.canvas.height=1}catch(e){}}
