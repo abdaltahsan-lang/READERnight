@@ -1534,21 +1534,32 @@ function textCover(title){const hue=U.hashHue(title);
  return`<div class="cover tcover" style="background:linear-gradient(155deg,hsl(${hue},30%,17%),hsl(${(hue+36)%360},34%,11%))">
   <span class="ck">Nightiex · text</span><span class="ct">${U.esc(title)}</span>
   <span class="ck" style="color:var(--amber2)">◈</span></div>`}
+async function ensureOriginalPdfCover(saved){
+ const key="savedpdf:"+saved.id;
+ if(S.coverPending.has(key))return S.coverPending.get(key);
+ const pending=(async()=>{
+  let blob=await Store.getSavedPdfCover(saved.id);
+  if(!blob){
+   const file=await Store.getSavedPdfFile(saved.id,saved.filename);
+   const cover=await buildPdfCover(file);
+   await Store.saveSavedPdfCover(saved.id,cover);
+   blob=cover.blob;
+  }
+  return blob;
+ })();
+ S.coverPending.set(key,pending);
+ try{return await pending}finally{S.coverPending.delete(key)}
+}
 async function coverUrlFor(book){
  if(S.coverCache.has(book.id))return S.coverCache.get(book.id);
  if(S.coverPending.has(book.id))return S.coverPending.get(book.id);
  const pending=(async()=>{
   try{
+   let blob=null;
    if(book.isOriginalPdf&&book.savedPdfId&&S.mode==="cloud"){
-    let blob=await Store.getSavedPdfCover(book.savedPdfId);
-    if(!blob){
-     const saved=savedPdfs.find(item=>item.id===book.savedPdfId);
-     if(!saved)return null;
-     const file=await Store.getSavedPdfFile(saved.id,saved.filename);
-     const cover=await buildPdfCover(file);
-     await Store.saveSavedPdfCover(saved.id,cover);
-     blob=cover.blob;
-    }
+    const saved=savedPdfs.find(item=>item.id===book.savedPdfId);
+    if(!saved)return null;
+    blob=await ensureOriginalPdfCover(saved);
     const url=URL.createObjectURL(blob);S.coverCache.set(book.id,url);return url;
    }
    const pages=await Store.getPages(book.id,1,1),data=pages[0]?.data;
@@ -1670,9 +1681,28 @@ async function VLibrary(root,token){document.title="Nightiex — library";
   }
   books.sort((a,b)=>new Date(b.lastOpenedAt||b.updatedAt||b.createdAt||0)-new Date(a.lastOpenedAt||a.updatedAt||a.createdAt||0));
  }
+ let coverBackfillRunning=false;
+ async function backfillMissingSavedPdfCovers(){
+  if(coverBackfillRunning||S.mode!=="cloud")return;
+  coverBackfillRunning=true;
+  const pending=savedPdfs.filter(pdf=>!pdf.hasCover);
+  let completed=0;
+  if(pending.length)UI.toast("Creating first-page covers for "+pending.length+" existing PDFs…",{duration:4000});
+  for(const pdf of pending){
+   try{
+    await ensureOriginalPdfCover(pdf);
+    pdf.hasCover=true;completed++;
+   }catch(error){console.warn("[Nightiex] Existing PDF cover backfill failed:",pdf.filename,error)}
+  }
+  coverBackfillRunning=false;
+  if(completed&&token===S.token){
+   mergeCloudPdfsIntoLibrary();renderHero();renderShelf();
+   UI.toast("First-page covers ready for "+completed+" existing PDF"+(completed===1?"":"s")+".");
+  }
+ }
  async function refreshSavedPdfs(){
   if(S.mode!=="cloud"){savedPdfs=[];mergeCloudPdfsIntoLibrary();return}
-  try{savedPdfs=await Store.listSavedPdfs();mergeCloudPdfsIntoLibrary();renderHero();renderShelf()}
+  try{savedPdfs=await Store.listSavedPdfs();mergeCloudPdfsIntoLibrary();renderHero();renderShelf();void backfillMissingSavedPdfCovers()}
   catch(e){UI.toast(e.message||"Could not load cloud PDFs.")}
  }
  async function openSavedPdfInReader(id,button=null){
