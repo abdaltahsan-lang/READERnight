@@ -134,17 +134,17 @@ p{margin:0 0 10px}button{font:inherit;color:inherit}
  padding:15px 16px;margin:14px 0 16px;cursor:pointer;transition:border-color .15s,background-color .25s}
 .hero:hover{border-color:var(--line2)}
 .hero .hc{width:66px;height:94px;flex:none;border-radius:6px;overflow:hidden;background:var(--bg3);display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow)}
-.hero .hc img{width:100%;height:100%;object-fit:cover}
+.hero .hc img{width:100%;height:100%;object-fit:contain;background:var(--bg3)}
 .hero .hb{flex:1;min-width:0}.hero h3{font-size:17px;margin:5px 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .toolbar{display:flex;gap:10px;align-items:center;margin:16px 0 12px;flex-wrap:wrap}
 .toolbar .seg{min-width:220px}.toolbar .input{width:auto;flex:1;min-width:150px}.toolbar select.input{flex:none;width:148px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px}
 .bookcard{position:relative;border:1px solid var(--line);background:var(--bg1);border-radius:var(--rad);overflow:hidden;cursor:pointer;
  transition:border-color .15s,background-color .25s;animation:fadein .18s ease}
 .bookcard:hover{border-color:var(--line2)}
 @keyframes fadein{from{opacity:0}}
-.cover{aspect-ratio:2/3;background:var(--bg3);position:relative;overflow:hidden}
-.cover img{width:100%;height:100%;object-fit:cover;display:block}
+.cover{aspect-ratio:1/1.4142;background:var(--bg3);position:relative;overflow:hidden}
+.cover img{width:100%;height:100%;object-fit:contain;object-position:center;display:block}
 .cover.tcover{display:flex;flex-direction:column;justify-content:space-between;padding:15px 13px}
 .cover.tcover .ct{font-family:var(--serif);font-weight:600;font-size:16px;line-height:1.3;color:#ece7db;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
 .cover.tcover .ck{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:rgba(236,231,219,.55)}
@@ -375,6 +375,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
  .pdf-viewer .vbody{padding:10px 6px calc(18px + var(--safe-b))}
 }
 
+@media(max-width:600px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.cover{aspect-ratio:1/1.4142}}
 </style>
 </head>
 <body>
@@ -572,7 +573,7 @@ const DB={db:null,memory:false,mem:{books:new Map(),pages:new Map(),assets:new M
  async meta(k){const r=await this.get("meta",k);return r?r.v:null},
  async setMeta(k,v){await this.put("meta",{k,v})}};
 const S={mode:"local",user:null,profile:null,settings:{...DEFAULT_SETTINGS},pendingFiles:null,pendingMode:null,token:0,cleanups:[],
- purgeTimers:new Map(),coverCache:new Map(),assetCache:new Map(),assetPending:new Map(),next:null};
+ purgeTimers:new Map(),coverCache:new Map(),coverPending:new Map(),assetCache:new Map(),assetPending:new Map(),next:null};
 function ownerId(){return S.mode==="cloud"?S.user.id:S.profile.id}
 function posKey(id){return`nx.pos.${ownerId()}.${id}`}
 function invKey(id){return`nx.inv.${ownerId()}.${id}`}
@@ -690,6 +691,20 @@ const Store={
   const blob=await res.blob();
   if(!blob.size||blob.type&&blob.type!=="application/pdf")throw new Error("The saved file is not a readable PDF.");
   return new File([blob],filename||"document.pdf",{type:"application/pdf"});
+ },
+ async getSavedPdfCover(id){
+  if(S.mode!=="cloud")return null;
+  const res=await fetch("/api/saved-pdfs/"+encodeURIComponent(id)+"/cover",{cache:"no-store"});
+  if(res.status===404)return null;
+  if(!res.ok){let data={};try{data=await res.json()}catch(e){}
+   throw new Error(data.error||("Could not load this PDF cover ("+res.status+")."))}
+  const blob=await res.blob();return blob.size?blob:null;
+ },
+ async saveSavedPdfCover(id,cover){
+  if(S.mode!=="cloud")return null;
+  if(!cover?.blob||!cover.width||!cover.height)throw new Error("Invalid PDF cover image.");
+  const query="?width="+encodeURIComponent(cover.width)+"&height="+encodeURIComponent(cover.height);
+  return api("/api/saved-pdfs/"+encodeURIComponent(id)+"/cover"+query,{method:"PUT",body:cover.blob});
  },
  async linkSavedPdfReader(id,readerBookId){
   return api("/api/saved-pdfs/"+encodeURIComponent(id),{method:"PATCH",body:JSON.stringify({readerBookId})});
@@ -1093,6 +1108,18 @@ const Extract={
   if(n==="PasswordException")return"This PDF is password protected.";
   if(n==="InvalidPDFException")return"This file isn't a readable PDF.";
   return err?.message||"Could not open this PDF. Try another file."}};
+async function buildPdfCover(file){
+ let pdf=null,canvas=null;
+ try{
+  const opened=await Extract.openFile(file);pdf=opened.pdf;
+  if(!pdf||!pdf.numPages)throw new Error("This PDF contains no pages.");
+  const rendered=await Extract.renderPage(pdf,1,480);canvas=rendered.canvas;
+  return await Img.encode(canvas,480,.68);
+ }finally{
+  if(canvas){canvas.width=1;canvas.height=1}
+  if(pdf&&pdf.destroy)await pdf.destroy().catch(()=>{});
+ }
+}
 const ComicSrc={
  isPdf:f=>/\.pdf$/i.test(f.name)||f.type==="application/pdf",
  isImg:f=>f.type.startsWith("image/")||/\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(f.name),
@@ -1169,7 +1196,7 @@ const Scan={
     raw:ex.raw.slice(0,20000),recon:nativeText.slice(0,20000)};
    counts.image++;
    r.canvas.width=1;r.canvas.height=1}
-  if(opts.previews&&data.src!=="image"){try{
+  if((opts.previews||n===1)&&data.src!=="image"{try{
    const r=await Extract.renderPage(pdf,n,480);const pv=await Img.encode(r.canvas,480,.6);
    const pid=await Store.putAsset(book.id,n,pv.blob,"preview");data.preview={assetId:pid,w:pv.width,h:pv.height};
    r.canvas.width=1;r.canvas.height=1}catch(e){}}
@@ -1489,13 +1516,31 @@ function textCover(title){const hue=U.hashHue(title);
   <span class="ck">Nightiex · text</span><span class="ct">${U.esc(title)}</span>
   <span class="ck" style="color:var(--amber2)">◈</span></div>`}
 async function coverUrlFor(book){
- const sum=readScanSummary(book.id);
- const wantImage=book.kind==="comic"||sum?.mode==="pages";
- if(!wantImage)return null;
  if(S.coverCache.has(book.id))return S.coverCache.get(book.id);
- try{const p=await Store.getPages(book.id,1,1);
-  const a=p[0]?.data?.assetId||p[0]?.data?.pageImage?.assetId;if(!a)return null;
-  const u=await Store.assetUrl(book.id,a);S.coverCache.set(book.id,u);return u}catch(e){return null}}
+ if(S.coverPending.has(book.id))return S.coverPending.get(book.id);
+ const pending=(async()=>{
+  try{
+   if(book.isOriginalPdf&&book.savedPdfId&&S.mode==="cloud"){
+    let blob=await Store.getSavedPdfCover(book.savedPdfId);
+    if(!blob){
+     const saved=savedPdfs.find(item=>item.id===book.savedPdfId);
+     if(!saved)return null;
+     const file=await Store.getSavedPdfFile(saved.id,saved.filename);
+     const cover=await buildPdfCover(file);
+     await Store.saveSavedPdfCover(saved.id,cover);
+     blob=cover.blob;
+    }
+    const url=URL.createObjectURL(blob);S.coverCache.set(book.id,url);return url;
+   }
+   const pages=await Store.getPages(book.id,1,1),data=pages[0]?.data;
+   const assetId=data?.pageImage?.assetId||data?.assetId||data?.preview?.assetId;
+   if(!assetId)return null;
+   const url=await Store.assetUrl(book.id,assetId);S.coverCache.set(book.id,url);return url;
+  }catch(error){return null}
+ })();
+ S.coverPending.set(book.id,pending);
+ try{return await pending}finally{S.coverPending.delete(book.id)}
+}
 function pctOf(b){return b.position&&b.pageCount?U.clamp(Math.round(b.position.p/b.pageCount*100),0,100):0}
 function compositionText(sum){if(!sum)return"";const bits=[];
  if(sum.mode==="pages")bits.push("no scan");
@@ -1664,7 +1709,10 @@ async function VLibrary(root,token){document.title="Nightiex — library";
  const coverObs=new IntersectionObserver(es=>es.forEach(en=>{if(!en.isIntersecting)return;
   const el=en.target,id=el.dataset.cover;coverObs.unobserve(el);
   const b=books.find(x=>x.id===id);if(!b)return;
-  coverUrlFor(b).then(u=>{if(u&&el.isConnected)el.innerHTML=`<img src="${u}" alt="" loading="lazy">`})}),{rootMargin:"300px"});
+  coverUrlFor(b).then(u=>{if(!el.isConnected)return;
+   if(u)el.innerHTML=`<img src="${u}" alt="" loading="lazy">`;
+   else if(b.kind==="text")el.outerHTML=textCover(b.title);
+  })}),{rootMargin:"300px"});
  App.onCleanup(()=>coverObs.disconnect());
  function renderShelf(){
   root.querySelector("#tabtext").textContent=`Text (${texts().length})`;
@@ -1688,7 +1736,7 @@ async function VLibrary(root,token){document.title="Nightiex — library";
     catch(e){UI.toast(e.message||"Could not add samples.");sb.disabled=false;sb.textContent="Add sample books"}};
    return}
   shelf.innerHTML=`<div class="grid">`+list.map(b=>{const sum=readScanSummary(b.id);
-   const imgCover=b.kind==="comic"||sum?.mode==="pages";
+   const imgCover=b.isOriginalPdf||b.kind==="comic"||b.kind==="text";
    return`<div class="bookcard" data-id="${b.id}" tabindex="0" role="link">
    ${selecting?`<span class="selbox ${selected.has(b.id)?"on":""}" data-sel="${b.id}">${selected.has(b.id)?"✓":""}</span>`
     :`<button class="btn icon bookmenu" data-menu="${b.id}" aria-label="Options">⋯</button>`}
@@ -1910,6 +1958,11 @@ function VImport(root,token,prefiles,forcedMode){document.title="Nightiex — im
      if(S.mode!=="cloud")throw new Error("Sign in to upload an unchanged original PDF to your cloud library.");
      patch(it.id,{phase:"Uploading original bytes to cloud…",work:1,done:0,total:1});
      const record=await Store.saveOriginalPdf(it.files[0],(n,total)=>patch(it.id,{phase:"Uploading unchanged · "+n+"/"+total,work:total,done:n,total}));
+     try{
+      patch(it.id,{phase:"Creating cover from page 1…"});
+      const cover=await buildPdfCover(it.files[0]);
+      await Store.saveSavedPdfCover(record.id,cover);
+     }catch(coverError){console.warn("[Nightiex] PDF cover generation failed",coverError)}
      patch(it.id,{status:"done",phase:undefined,total:0,work:0,cloudPdfId:record.id,decided:"original stored unchanged in cloud"});
      originalSaved=true;
      continue;
