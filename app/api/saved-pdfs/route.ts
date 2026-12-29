@@ -17,6 +17,9 @@ interface SavedPdfListRow {
   size_bytes: string | number;
   created_at: string;
   reader_book_id: string | null;
+  has_cover: boolean;
+  cover_width: number | null;
+  cover_height: number | null;
 }
 
 export async function GET() {
@@ -26,7 +29,8 @@ export async function GET() {
   try {
     const sql = db();
     const rows = (await sql`
-      SELECT id, filename, size_bytes, created_at, reader_book_id
+      SELECT id, filename, size_bytes, created_at, reader_book_id,
+             (cover_bytes IS NOT NULL) AS has_cover, cover_width, cover_height
       FROM nx_saved_pdfs
       WHERE user_id = ${user.id} AND is_complete = TRUE
       ORDER BY created_at DESC
@@ -38,6 +42,9 @@ export async function GET() {
       sizeBytes: Number(row.size_bytes),
       createdAt: row.created_at,
       readerBookId: row.reader_book_id,
+      hasCover: row.has_cover,
+      coverWidth: row.cover_width,
+      coverHeight: row.cover_height,
     }));
     return json({ pdfs });
   } catch (error) {
