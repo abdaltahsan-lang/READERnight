@@ -376,6 +376,13 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 }
 
 @media(max-width:600px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.cover{aspect-ratio:1/1.4142}}
+.pdf-bookmarks-panel{padding:10px 14px;max-height:220px;overflow-y:auto;border-bottom:1px solid var(--line);background:var(--bg1)}
+.pdf-bookmark-row{display:flex;align-items:center;gap:8px;padding:3px 0}
+.pdf-bookmark-jump{flex:1;display:flex;justify-content:space-between;min-width:0}
+.pdf-bookmark-jump span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pdf-bookmarks-panel[hidden]{display:none}
+.pdf-reader-toolbar [data-add-bookmark][aria-pressed="true"]{border-color:var(--amber2);color:var(--amber2)}
+@media(max-width:600px){.pdf-reader-toolbar{flex-wrap:wrap;gap:6px}.pdf-reader-toolbar .pdf-reader-group{flex-wrap:wrap}.pdf-reader-toolbar .pdf-reader-group .btn{min-height:34px}}
 </style>
 </head>
 <body>
@@ -2047,14 +2054,17 @@ async function VViewer(file,options={}){
  const totalLabel=el.querySelector("[data-total]");
  const zoomLabel=el.querySelector("[data-zoom]");
  const vinvBtn=el.querySelector("[data-vinv]");
- if(!body||!info||!pageInput||!totalLabel||!zoomLabel||!vinvBtn){
+ const addBookmarkBtn=el.querySelector("[data-add-bookmark]");
+ const showBookmarksBtn=el.querySelector("[data-show-bookmarks]");
+ const bookmarksPanel=el.querySelector("[data-bookmarks-panel]");
+ if(!body||!info||!pageInput||!totalLabel||!zoomLabel||!vinvBtn||!addBookmarkBtn||!showBookmarksBtn||!bookmarksPanel){
   el.remove();
   document.body.classList.remove("lock");
   UI.toast("The PDF reader interface could not be initialized.");
   return;
  }
 
- let pdf=null,dead=false,viv=false,zoom=1,rotation=0,currentPage=1;
+ let pdf=null,dead=false,viv=false,zoom=1,rotation=0,currentPage=1,pdfBookmarks=[],bookmarkBusy=false;
  let renderVersion=0,scrollFrame=0,resizeFrame=0;
  const observers=[];
  const states=new Map();
@@ -2100,6 +2110,12 @@ async function VViewer(file,options={}){
   el.querySelector("[data-next]").disabled=!total||currentPage>=total;
   el.querySelector("[data-last]").disabled=!total||currentPage>=total;
   zoomLabel.textContent=Math.round(zoom*100)+"%";
+  const marked=pdfBookmarks.some(item=>Number(item.p)===currentPage);
+  addBookmarkBtn.textContent=marked?"Remove bookmark":"Bookmark page";
+  addBookmarkBtn.setAttribute("aria-pressed",String(marked));
+  addBookmarkBtn.disabled=bookmarkBusy||!pdf;
+  showBookmarksBtn.textContent="Bookmarks ("+pdfBookmarks.length+")";
+  showBookmarksBtn.disabled=!pdfBookmarks.length||bookmarkBusy;
  };
  const goToPage=n=>{
   if(!pdf||!pageNodes.length)return;
@@ -2109,6 +2125,59 @@ async function VViewer(file,options={}){
   if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
   if(target)void drawPage(currentPage);
  };
+ const bookmarkKey="nx.pdf.bookmarks."+ownerId()+"."+(savedOriginal&&options.savedPdfId?String(options.savedPdfId):encodeURIComponent(file.name)+"."+file.size+"."+(file.lastModified||0));
+ const loadLocalBookmarks=()=>{
+  try{
+   const saved=JSON.parse(localStorage.getItem(bookmarkKey)||"[]");
+   return Array.isArray(saved)?saved.filter(item=>Number.isSafeInteger(Number(item.p))&&Number(item.p)>0).map(item=>({p:Number(item.p),s:String(item.s||"")})):[];
+  }catch(error){return[]}
+ };
+ const saveLocalBookmarks=()=>{try{localStorage.setItem(bookmarkKey,JSON.stringify(pdfBookmarks))}catch(error){}};
+ const renderBookmarksPanel=()=>{
+  bookmarksPanel.hidden=false;
+  if(!pdfBookmarks.length){
+   bookmarksPanel.innerHTML='<p class="small muted">No bookmarks yet. Go to a page and choose “Bookmark page”.</p>';
+   return;
+  }
+  bookmarksPanel.innerHTML=pdfBookmarks.slice().sort((a,b)=>a.p-b.p).map(item=>
+   '<div class="pdf-bookmark-row">'+
+    '<button class="btn sm pdf-bookmark-jump" data-jump="'+item.p+'"><span>'+U.esc(item.s||("Page "+item.p))+'</span><span class="muted"> · p. '+item.p+'</span></button>'+
+    '<button class="btn sm icon" data-unmark="'+item.p+'" aria-label="Remove bookmark on page '+item.p+'">×</button>'+
+   '</div>').join("");
+  bookmarksPanel.querySelectorAll("[data-jump]").forEach(button=>{
+   button.onclick=()=>{goToPage(Number(button.dataset.jump));bookmarksPanel.hidden=true};
+  });
+  bookmarksPanel.querySelectorAll("[data-unmark]").forEach(button=>{
+   button.onclick=async()=>{
+    const page=Number(button.dataset.unmark);if(bookmarkBusy)return;
+    bookmarkBusy=true;updateControls();
+    try{
+     if(savedOriginal&&options.savedPdfId)pdfBookmarks=await Store.removeSavedPdfBookmark(options.savedPdfId,page);
+     else{pdfBookmarks=pdfBookmarks.filter(item=>item.p!==page);saveLocalBookmarks()}
+     renderBookmarksPanel();updateControls();UI.toast("Bookmark removed.");
+    }catch(error){UI.toast(error.message||"Could not remove the bookmark.")}
+    finally{bookmarkBusy=false;updateControls()}
+   };
+  });
+ };
+ const toggleCurrentBookmark=async()=>{
+  if(bookmarkBusy||!pdf)return;
+  const page=currentPage,existing=pdfBookmarks.some(item=>Number(item.p)===page);
+  bookmarkBusy=true;updateControls();
+  try{
+   if(savedOriginal&&options.savedPdfId){
+    pdfBookmarks=existing?await Store.removeSavedPdfBookmark(options.savedPdfId,page):await Store.addSavedPdfBookmark(options.savedPdfId,page,"Page "+page);
+   }else{
+    pdfBookmarks=existing?pdfBookmarks.filter(item=>item.p!==page):[...pdfBookmarks,{p:page,s:"Page "+page}].sort((a,b)=>a.p-b.p);
+    saveLocalBookmarks();
+   }
+   if(!bookmarksPanel.hidden)renderBookmarksPanel();
+   updateControls();UI.toast(existing?"Bookmark removed.":"Page "+page+" bookmarked.");
+  }catch(error){UI.toast(error.message||"Could not save this bookmark.")}
+  finally{bookmarkBusy=false;updateControls()}
+ };
+ addBookmarkBtn.onclick=()=>void toggleCurrentBookmark();
+ showBookmarksBtn.onclick=()=>{if(bookmarksPanel.hidden)renderBookmarksPanel();else bookmarksPanel.hidden=true};
  const setZoom=n=>{
   zoom=clamp(Math.round(n*100)/100,.5,2.5);
   updateControls();
@@ -2276,6 +2345,11 @@ async function VViewer(file,options={}){
  try{
   const opened=await Extract.openFile(file);
   pdf=opened.pdf;
+  if(savedOriginal&&options.savedPdfId){
+   try{pdfBookmarks=await Store.listSavedPdfBookmarks(options.savedPdfId)}
+   catch(error){pdfBookmarks=[];UI.toast(error.message||"Could not load saved PDF bookmarks.")}
+  }else pdfBookmarks=loadLocalBookmarks();
+  updateControls();
   if(dead){pdf.destroy?.().catch?.(()=>{});return}
   if(!pdf||!pdf.numPages)throw new Error("This PDF contains no pages.");
   totalLabel.textContent=String(pdf.numPages);
