@@ -385,8 +385,8 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 "use strict";
 const THEME_KEYS=["midnight","graphite","paper","sepia","forest","ocean","rosewood","nordic"];
 try{const t=localStorage.getItem("nx.appTheme");if(THEME_KEYS.includes(t))document.documentElement.dataset.theme=t}catch(e){}
-const PDF_CDN="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
-const PDF_WORKER="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+const PDF_CDN="/pdf.min.js";
+const PDF_WORKER="/pdf.worker.min.js";
 const JSZIP_CDN="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js";
 const LIMITS={maxPagesPerBook:1000,siteStorageLimitBytes:1024*1024*1024,siteStorageReserveBytes:64*1024*1024,maxAssetBytes:900*1024,pagesPerPut:4,pagesPerGet:20};
 const THEMES={black:["#000000","#cfcfd4"],charcoal:["#121214","#d8d8dc"],navy:["#0c1220","#cdd7ea"],warm:["#19150f","#dccfb6"],paper:["#f4efe4","#2b261d"]};
@@ -963,8 +963,7 @@ const Loaders={pdf:null,zip:null,
   s.onerror=()=>{clearTimeout(t);s.remove();rej(new Error("Could not load a required library. Check your connection."))};
   document.head.appendChild(s)})},
  async pdfJs(){if(this.pdf)return this.pdf;const lib=await this.script(PDF_CDN,"pdfjsLib");
-  const wrap=new Blob([`importScripts(${JSON.stringify(PDF_WORKER)});`],{type:"text/javascript"});
-  lib.GlobalWorkerOptions.workerSrc=URL.createObjectURL(wrap);this.pdf=lib;return lib},
+  lib.GlobalWorkerOptions.workerSrc=PDF_WORKER;this.pdf=lib;return lib},
  async jsZip(){if(this.zip)return this.zip;this.zip=await this.script(JSZIP_CDN,"JSZip");return this.zip},
  async bitmap(file){try{const b=await createImageBitmap(file);return{w:b.width,h:b.height,src:b,close:()=>b.close&&b.close()}}
   catch(e){const url=URL.createObjectURL(file);
