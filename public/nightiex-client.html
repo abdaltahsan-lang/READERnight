@@ -1942,14 +1942,10 @@ async function VLibrary(root,token){document.title="Nightiex — library";
   shelf.querySelectorAll("[data-cover]").forEach(el=>coverObs.observe(el));
   shelf.querySelectorAll(".bookcard").forEach(card=>{const id=card.dataset.id,b=books.find(x=>x.id===id);
    card.title=b&&b.isOriginalPdf?"Double-click to open this PDF":"Open book";
-   card.addEventListener("click",e=>{if(e.target.closest("[data-menu]"))return;
+   card.addEventListener("click",e=>{if(e.target.closest("[data-menu],[data-read]"))return;
     if(selecting){toggleSel(id);return}
-    if(b&&b.isOriginalPdf)return;
+    if(b&&b.isOriginalPdf){openOriginalPdfDirect(b.savedPdfId);return}
     App.go("#/read/"+id)});
-   card.addEventListener("dblclick",e=>{
-    if(selecting||!b||!b.isOriginalPdf||e.target.closest("[data-menu]"))return;
-    e.preventDefault();e.stopPropagation();openOriginalPdfDirect(b.savedPdfId);
-   });
    card.addEventListener("keydown",e=>{if(e.key==="Enter"&&!selecting){
     if(b&&b.isOriginalPdf)openOriginalPdfDirect(b.savedPdfId);else App.go("#/read/"+id)}})});
   shelf.querySelectorAll("[data-read]").forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();openOriginalPdfDirect(b.dataset.read)});
